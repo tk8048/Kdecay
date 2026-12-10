@@ -124,52 +124,15 @@ def build_results_zip():
     data = buf.getvalue()
     reset_workspace()
     return data
-
-def generate_demo_abf():
-    import pyabf.abfWriter
-    sample_rate = 10000
-    n_pts = 3500
-    t_ms = np.arange(n_pts) / (sample_rate / 1000.0)
-    rng = np.random.default_rng(42)
-    sweeps = []
-    for s in range(19):
-        v = -80 + 10 * s
-        y = np.zeros(n_pts, dtype=float)
-        on_mask = (t_ms >= 12.0) & (t_ms <= 300.0)
-        t_rel = t_ms[on_mask] - 12.0
-        if v >= -20:
-            scale = max((v + 30) / 130.0, 0.08) * 1200.0
-            y[on_mask] = Kdecay.eval_model(
-                t_rel,
-                K=0.45 * scale,
-                Tr=0.6 + 0.01 * max(0, 60 - v),
-                Td=8.0,
-                A=0.25 * scale,
-                Te=120.0,
-                B=0.15 * scale,
-                ts=90.0,
-                w=18.0,
-                yinf=0.15 * scale,
-            )
-        y[t_ms > 300.0] = -40.0 * np.exp(-(t_ms[t_ms > 300.0] - 300.0) / 2.0)
-        y += rng.normal(0.0, 3.0, size=n_pts)
-        sweeps.append(y)
-    demo_path = Path("/tmp/demo_recording.abf")
-    pyabf.abfWriter.writeABF1(np.vstack(sweeps), str(demo_path), sampleRateHz=sample_rate, units="pA")
-    raw = bytearray(demo_path.read_bytes())
-    raw[442:452] = b"IN 0C     "
-    demo_path.unlink(missing_ok=True)
-    return bytes(raw)
 `);
 
     pyRunner = {
       resetWorkspace: pyodide.globals.get("reset_workspace"),
       processSingleFile: pyodide.globals.get("process_single_file"),
       buildResultsZip: pyodide.globals.get("build_results_zip"),
-      generateDemoAbf: pyodide.globals.get("generate_demo_abf"),
     };
 
-    postStatus("ready", "Python ready · Runs locally in browser");
+    postStatus("ready", "Ready");
   } catch (err) {
     postStatus("error", "Failed to load Python runtime");
     self.postMessage({
@@ -359,16 +322,6 @@ self.onmessage = (event) => {
   const data = event.data || {};
   if (data.type === "run") {
     runBatch(data.files, data.options);
-  } else if (data.type === "make_demo") {
-    if (!pyRunner) return;
-    try {
-      const pyBytes = pyRunner.generateDemoAbf();
-      const uint8 = pyBytes.toJs({ create_proxies: false });
-      pyBytes.destroy();
-      self.postMessage({ type: "demo_ready", name: "synthetic_demo_cell.abf", buffer: uint8.buffer }, [uint8.buffer]);
-    } catch (err) {
-      self.postMessage({ type: "batch_error", message: formatPythonError(err) });
-    }
   }
 };
 

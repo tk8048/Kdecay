@@ -18,7 +18,6 @@
   const folderInputEl = document.getElementById("folder-input");
   const browseFilesBtn = document.getElementById("browse-files-btn");
   const browseFolderBtn = document.getElementById("browse-folder-btn");
-  const loadDemoBtn = document.getElementById("load-demo-btn");
 
   const fileQueueEl = document.getElementById("file-queue");
   const fileCountLabelEl = document.getElementById("file-count-label");
@@ -113,19 +112,18 @@
   function updateRunControls() {
     const hasFiles = selectedFiles.length > 0;
     runBtn.disabled = !engineReady || !hasFiles || isRunning;
-    loadDemoBtn.disabled = !engineReady || isRunning;
     cancelBtn.classList.toggle("hidden", !isRunning);
     clearFilesBtn.disabled = isRunning;
 
     if (isRunning) {
-      runBarNoteEl.textContent = "Fitting in background Web Worker — this tab stays responsive.";
+      runBarNoteEl.textContent = "Fitting recordings…";
     } else if (!engineReady) {
-      runBarNoteEl.textContent = "Loading Python/SciPy runtime in the background (~25 MB on first visit, cached afterward)…";
+      runBarNoteEl.textContent = "Loading Python runtime…";
     } else if (!hasFiles) {
       runBarNoteEl.textContent = "Drop one or more .abf files above to begin.";
     } else {
       const n = selectedFiles.length;
-      runBarNoteEl.textContent = `Ready to fit ${n} ${n === 1 ? "recording" : "recordings"} locally in your browser.`;
+      runBarNoteEl.textContent = `Ready to fit ${n} ${n === 1 ? "recording" : "recordings"}.`;
     }
   }
 
@@ -581,7 +579,7 @@
 
     if (msg.type === "batch_done") {
       isRunning = false;
-      setEngineStatus("ready", "Python ready · Runs locally in browser");
+      setEngineStatus("ready", "Ready");
 
       if (msg.zipBuffer) {
         batchZipBlobUrl = URL.createObjectURL(new Blob([msg.zipBuffer], { type: "application/zip" }));
@@ -602,17 +600,9 @@
       return;
     }
 
-    if (msg.type === "demo_ready") {
-      loadDemoBtn.textContent = "Try Sample Recording";
-      const demoFile = new File([msg.buffer], msg.name, { type: "application/octet-stream" });
-      addFiles([demoFile]);
-      return;
-    }
-
     if (msg.type === "batch_error") {
       isRunning = false;
-      loadDemoBtn.textContent = "Try Sample Recording";
-      setEngineStatus("ready", "Python ready · Runs locally in browser");
+      setEngineStatus("ready", "Ready");
       showGlobalError("Analysis stopped with an error", msg.message);
       renderFileQueue();
     }
@@ -669,7 +659,7 @@
       );
     } catch (err) {
       isRunning = false;
-      setEngineStatus("ready", "Python ready · Runs locally in browser");
+      setEngineStatus("ready", "Ready");
       showGlobalError("Failed to read local files", err.message || String(err));
       renderFileQueue();
     }
@@ -693,14 +683,6 @@
   browseFolderBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     folderInputEl.click();
-  });
-
-  loadDemoBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!engineReady || isRunning) return;
-    loadDemoBtn.disabled = true;
-    loadDemoBtn.textContent = "Generating demo…";
-    worker.postMessage({ type: "make_demo" });
   });
 
   dropzoneEl.addEventListener("click", () => fileInputEl.click());

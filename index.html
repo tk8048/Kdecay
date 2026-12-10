@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kdecay — Voltage-Clamp Current Decay Fitter</title>
+  <title>Kdecay</title>
   <meta
     name="description"
-    content="Batch-fit voltage-clamp current traces from Clampfit .abf recordings to a 9-parameter activation/inactivation model directly in your browser. No Python installation required."
+    content="Batch-fit Clampfit .abf recordings to a 9-parameter activation/inactivation model."
   />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -32,7 +32,6 @@
         </div>
         <div class="brand-text">
           <h1>Kdecay</h1>
-          <p class="brand-subtitle">Voltage-Clamp Current Decay Fitter for Clampfit <code>.abf</code> Files</p>
         </div>
       </div>
 
@@ -58,19 +57,6 @@
   </header>
 
   <main class="main-container">
-    <section class="privacy-strip" aria-label="Local execution notice">
-      <div class="privacy-strip-left">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          <path d="m9 12 2 2 4-4" />
-        </svg>
-        <span>
-          <strong>Runs 100% locally in your browser.</strong>
-          No Python installation needed — your <code>.abf</code> recordings never leave your computer.
-        </span>
-      </div>
-    </section>
-
     <section class="card" aria-labelledby="upload-card-title">
       <div class="card-header">
         <h2 id="upload-card-title" class="card-title">1. Select Clampfit Recordings</h2>
@@ -89,9 +75,6 @@
           <div class="dropzone-actions">
             <button type="button" id="browse-files-btn" class="btn btn-secondary">Choose .abf Files</button>
             <button type="button" id="browse-folder-btn" class="btn btn-secondary">Choose Folder</button>
-            <button type="button" id="load-demo-btn" class="btn btn-ghost" disabled title="Generate a synthetic 19-sweep voltage-clamp .abf file locally to test the fitter">
-              Try Sample Recording
-            </button>
           </div>
           <input id="file-input" type="file" accept=".abf,.ABF" multiple class="hidden" />
           <input id="folder-input" type="file" webkitdirectory directory multiple class="hidden" />
@@ -196,10 +179,7 @@
         <div class="equation-box">
           y(t) = (1 − exp(−t / Tr)) · [ yinf + K·exp(−t / Td) + A·exp(−t / Te) + B / (1 + exp((t − ts) / w)) ]
         </div>
-        <p>
-          Kinetic ordering <code>Tr &lt; Td &lt; Te</code> is enforced with non-negative amplitudes
-          (<code>K, A, B, yinf ≥ 0</code>). For each recording, three files are exported inside <code>results/</code>:
-        </p>
+        <p>For each recording, three files are exported inside <code>results/</code>:</p>
         <ul class="param-list">
           <li><code>&lt;name&gt;_parameters.csv</code> — 9 fitted parameters, amplitude fractions (<code>k/tot</code>, <code>A/tot</code>, <code>B/tot</code>, <code>yinf/tot</code>), and <code>R2</code> per voltage</li>
           <li><code>&lt;name&gt;_traces_and_fits.csv</code> — time-aligned actual data and fitted curve triplets from lowest to highest voltage</li>
@@ -213,11 +193,6 @@
     <button type="button" id="lightbox-close" class="lightbox-close">Close (Esc)</button>
     <img id="lightbox-img" alt="Full-size Kdecay 5x3 fit summary" />
   </div>
-
-  <footer class="site-footer">
-    Powered by <a href="https://pyodide.org" target="_blank" rel="noopener noreferrer">Pyodide</a> (WebAssembly Python) running
-    <a href="https://github.com/tk8048/Kdecay/blob/main/Kdecay.py" target="_blank" rel="noopener noreferrer">Kdecay.py</a> locally in your browser.
-  </footer>
 
   <script src="./app.js"></script>
 </body>
