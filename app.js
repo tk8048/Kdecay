@@ -127,6 +127,10 @@
     }
   }
 
+  function getFileDisplayPath(file) {
+    return file._relativePath || file.webkitRelativePath || file.name;
+  }
+
   function renderFileQueue() {
     if (selectedFiles.length === 0) {
       fileQueueEl.classList.add("hidden");
@@ -147,10 +151,11 @@
       const info = document.createElement("div");
       info.className = "file-item-info";
 
+      const displayPath = getFileDisplayPath(file);
       const nameEl = document.createElement("span");
       nameEl.className = "file-item-name";
-      nameEl.textContent = file.webkitRelativePath || file.name;
-      nameEl.title = file.webkitRelativePath || file.name;
+      nameEl.textContent = displayPath;
+      nameEl.title = displayPath;
 
       const sizeEl = document.createElement("span");
       sizeEl.className = "file-item-size";
@@ -162,7 +167,7 @@
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "file-remove-btn";
-      removeBtn.setAttribute("aria-label", `Remove ${file.name}`);
+      removeBtn.setAttribute("aria-label", `Remove ${displayPath}`);
       removeBtn.textContent = "×";
       removeBtn.disabled = isRunning;
       removeBtn.addEventListener("click", () => {
@@ -190,22 +195,24 @@
     if (incoming.length > 0 && abfFiles.length === 0) {
       showGlobalError(
         "No .abf files found",
-        "Please select Clampfit .abf recordings (files ending in .abf)."
+        "Please select Clampfit .abf recordings or a folder containing .abf files."
       );
       return;
     }
 
-    // Avoid exact duplicates by name + size + lastModified
-    const seen = new Set(selectedFiles.map((f) => `${f.name}|${f.size}|${f.lastModified}`));
+    // Avoid exact duplicates by path + size + lastModified
+    const seen = new Set(selectedFiles.map((f) => `${getFileDisplayPath(f)}|${f.size}|${f.lastModified}`));
     for (const f of abfFiles) {
-      const key = `${f.name}|${f.size}|${f.lastModified}`;
+      const key = `${getFileDisplayPath(f)}|${f.size}|${f.lastModified}`;
       if (!seen.has(key)) {
         seen.add(key);
         selectedFiles.push(f);
       }
     }
 
-    selectedFiles.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    selectedFiles.sort((a, b) =>
+      getFileDisplayPath(a).localeCompare(getFileDisplayPath(b), undefined, { numeric: true })
+    );
     renderFileQueue();
   }
 
@@ -674,6 +681,53 @@
     renderFileQueue();
   }
 
+  function readAllDirectoryEntries(dirReader) {
+    return new Promise((resolve, reject) => {
+      const entries = [];
+      function readBatch() {
+        dirReader.readEntries(
+          (batch) => {
+            if (!batch || batch.length === 0) {
+              resolve(entries);
+            } else {
+              entries.push(...batch);
+              readBatch();
+            }
+          },
+          (err) => reject(err)
+        );
+      }
+      readBatch();
+    });
+  }
+
+  async function collectFilesFromEntry(entry, prefix = "") {
+    if (!entry) return [];
+    if (entry.isFile) {
+      return new Promise((resolve) => {
+        entry.file(
+          (file) => {
+            const relPath = prefix ? `${prefix}/${file.name}` : file.name;
+            try {
+              file._relativePath = relPath;
+            } catch {
+              // Ignore if File instance is non-extensible
+            }
+            resolve([file]);
+          },
+          () => resolve([])
+        );
+      });
+    }
+    if (entry.isDirectory) {
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const children = await readAllDirectoryEntries(entry.createReader());
+      const nested = await Promise.all(children.map((child) => collectFilesFromEntry(child, nextPrefix)));
+      return nested.flat();
+    }
+    return [];
+  }
+
   // Event wiring
   browseFilesBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -685,8 +739,12 @@
     folderInputEl.click();
   });
 
-  dropzoneEl.addEventListener("click", () => fileInputEl.click());
+  dropzoneEl.addEventListener("click", (e) => {
+    if (e.target.closest("button, input")) return;
+    fileInputEl.click();
+  });
   dropzoneEl.addEventListener("keydown", (e) => {
+    if (e.target !== dropzoneEl) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       fileInputEl.click();
@@ -698,14 +756,41 @@
     dropzoneEl.classList.add("is-dragover");
   });
 
-  dropzoneEl.addEventListener("dragleave", () => {
+  dropzoneEl.addEventListener("dragleave", (e) => {
+    if (e.currentTarget.contains(e.relatedTarget)) return;
     dropzoneEl.classList.remove("is-dragover");
   });
 
-  dropzoneEl.addEventListener("drop", (e) => {
+  dropzoneEl.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropzoneEl.classList.remove("is-dragover");
-    if (e.dataTransfer && e.dataTransfer.files) {
+    if (!e.dataTransfer) return;
+
+    // Collect FileSystemEntry handles synchronously before DataTransfer is cleared.
+    const items = Array.from(e.dataTransfer.items || []);
+    const entries = items
+      .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null))
+      .filter(Boolean);
+
+    if (entries.length > 0) {
+      try {
+        const nested = await Promise.all(entries.map((entry) => collectFilesFromEntry(entry)));
+        const extracted = nested.flat();
+        if (extracted.length === 0) {
+          showGlobalError(
+            "No .abf files found",
+            "The dropped folder did not contain any Clampfit .abf recordings."
+          );
+          return;
+        }
+        addFiles(extracted);
+      } catch (err) {
+        showGlobalError("Could not read dropped folder", err.message || String(err));
+      }
+      return;
+    }
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       addFiles(e.dataTransfer.files);
     }
   });

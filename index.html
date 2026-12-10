@@ -70,15 +70,15 @@
               <line x1="12" y1="3" x2="12" y2="15" />
             </svg>
           </div>
-          <p class="dropzone-title">Drop <code>.abf</code> files here</p>
+          <p class="dropzone-title">Drop <code>.abf</code> files or folders here</p>
           <p class="dropzone-sub">Upload one recording or batch-analyze an entire folder of Clampfit files</p>
           <div class="dropzone-actions">
             <button type="button" id="browse-files-btn" class="btn btn-secondary">Choose .abf Files</button>
             <button type="button" id="browse-folder-btn" class="btn btn-secondary">Choose Folder</button>
           </div>
-          <input id="file-input" type="file" accept=".abf,.ABF" multiple class="hidden" />
-          <input id="folder-input" type="file" webkitdirectory directory multiple class="hidden" />
         </div>
+        <input id="file-input" type="file" accept=".abf,.ABF" multiple class="sr-only" tabindex="-1" />
+        <input id="folder-input" type="file" webkitdirectory directory multiple class="sr-only" tabindex="-1" />
 
         <div id="file-queue" class="file-queue hidden">
           <div class="file-queue-header">
