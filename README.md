@@ -66,6 +66,12 @@ For each `.abf` file processed (e.g., `recording.abf`), three files are written 
      - Top-left panel: all fitted `-20 mV` to `+100 mV` actual traces in **grey** with their fitted curves on top in **red**.
      - Remaining 14 panels: each fitted parameter and summary metric (`K`, `Tr`, `Td`, `A`, `Te`, `B`, `ts`, `w`, `yinf`, `k/tot`, `A/tot`, `B/tot`, `yinf/tot`, `R2`) plotted on the y-axis against voltage (mV) on the x-axis.
 
+In addition, one combined summary CSV is written for the entire run inside `<data_folder>/results/`:
+
+4. **`all_parameters.csv`**
+   - Same columns as `<recording>_parameters.csv` with an extra leading `file name` column.
+   - Grouped by ascending voltage with no blank rows: every recording's `-20 mV` row first, immediately followed by every recording's `-10 mV` row, and so on through `+100 mV`.
+
 ---
 
 ## 2. Methodology

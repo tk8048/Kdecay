@@ -46,6 +46,7 @@
 
   const resultsSectionEl = document.getElementById("results-section");
   const resultsSummaryEl = document.getElementById("results-summary");
+  const downloadAllParamsBtn = document.getElementById("download-all-params-btn");
   const downloadZipBtn = document.getElementById("download-zip-btn");
   const recordingTabsEl = document.getElementById("recording-tabs");
   const recordingDetailEl = document.getElementById("recording-detail");
@@ -62,6 +63,7 @@
   let runStartMs = 0;
   let results = [];
   let activeResultIndex = 0;
+  let batchCombinedParamsUrl = null;
   let batchZipBlobUrl = null;
 
   function formatBytes(bytes) {
@@ -228,6 +230,10 @@
       if (item.paramsUrl) URL.revokeObjectURL(item.paramsUrl);
       if (item.tracesUrl) URL.revokeObjectURL(item.tracesUrl);
       if (item.plotUrl) URL.revokeObjectURL(item.plotUrl);
+    }
+    if (batchCombinedParamsUrl) {
+      URL.revokeObjectURL(batchCombinedParamsUrl);
+      batchCombinedParamsUrl = null;
     }
     if (batchZipBlobUrl) {
       URL.revokeObjectURL(batchZipBlobUrl);
@@ -501,7 +507,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js?v=3");
+    worker = new Worker("./worker.js?v=4");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;
@@ -595,6 +601,15 @@
       isRunning = false;
       setEngineStatus("ready", "Ready");
 
+      if (msg.combinedParamsBuffer) {
+        batchCombinedParamsUrl = URL.createObjectURL(
+          new Blob([msg.combinedParamsBuffer], { type: "text/csv;charset=utf-8" })
+        );
+        downloadAllParamsBtn.disabled = false;
+      } else {
+        downloadAllParamsBtn.disabled = true;
+      }
+
       if (msg.zipBuffer) {
         batchZipBlobUrl = URL.createObjectURL(new Blob([msg.zipBuffer], { type: "application/zip" }));
         downloadZipBtn.disabled = false;
@@ -640,6 +655,7 @@
     revokeResultUrls();
     results = [];
     activeResultIndex = 0;
+    downloadAllParamsBtn.disabled = true;
     downloadZipBtn.disabled = true;
     resultsSectionEl.classList.add("hidden");
     recordingDetailEl.innerHTML = "";
@@ -918,6 +934,11 @@
 
   runBtn.addEventListener("click", startAnalysis);
   cancelBtn.addEventListener("click", cancelAnalysis);
+
+  downloadAllParamsBtn.addEventListener("click", () => {
+    if (!batchCombinedParamsUrl) return;
+    triggerDownload(batchCombinedParamsUrl, "all_parameters.csv");
+  });
 
   downloadZipBtn.addEventListener("click", () => {
     if (!batchZipBlobUrl) return;
