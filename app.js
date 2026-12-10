@@ -1,0 +1,782 @@
+(() => {
+  "use strict";
+
+  const DEFAULTS = {
+    channel: "IN 0C",
+    voltageChannel: "IN 1",
+    tStart: 12.0,
+    vMin: -20,
+    vMax: 100,
+  };
+
+  // DOM elements
+  const engineStatusEl = document.getElementById("engine-status");
+  const engineStatusTextEl = document.getElementById("engine-status-text");
+
+  const dropzoneEl = document.getElementById("dropzone");
+  const fileInputEl = document.getElementById("file-input");
+  const folderInputEl = document.getElementById("folder-input");
+  const browseFilesBtn = document.getElementById("browse-files-btn");
+  const browseFolderBtn = document.getElementById("browse-folder-btn");
+  const loadDemoBtn = document.getElementById("load-demo-btn");
+
+  const fileQueueEl = document.getElementById("file-queue");
+  const fileCountLabelEl = document.getElementById("file-count-label");
+  const clearFilesBtn = document.getElementById("clear-files-btn");
+  const fileListEl = document.getElementById("file-list");
+
+  const optChannelEl = document.getElementById("opt-channel");
+  const optVoltageChannelEl = document.getElementById("opt-voltage-channel");
+  const optTStartEl = document.getElementById("opt-t-start");
+  const optVMinEl = document.getElementById("opt-v-min");
+  const optVMaxEl = document.getElementById("opt-v-max");
+  const optionsSummaryHintEl = document.getElementById("options-summary-hint");
+  const resetOptionsBtn = document.getElementById("reset-options-btn");
+
+  const runBtn = document.getElementById("run-btn");
+  const cancelBtn = document.getElementById("cancel-btn");
+  const runBarNoteEl = document.getElementById("run-bar-note");
+
+  const progressPanelEl = document.getElementById("progress-panel");
+  const progressLabelEl = document.getElementById("progress-label");
+  const progressMetricsEl = document.getElementById("progress-metrics");
+  const progressFillEl = document.getElementById("progress-fill");
+
+  const globalErrorEl = document.getElementById("global-error");
+
+  const resultsSectionEl = document.getElementById("results-section");
+  const resultsSummaryEl = document.getElementById("results-summary");
+  const downloadZipBtn = document.getElementById("download-zip-btn");
+  const recordingTabsEl = document.getElementById("recording-tabs");
+  const recordingDetailEl = document.getElementById("recording-detail");
+
+  const lightboxEl = document.getElementById("lightbox");
+  const lightboxImgEl = document.getElementById("lightbox-img");
+  const lightboxCloseBtn = document.getElementById("lightbox-close");
+
+  // App state
+  let worker = null;
+  let engineReady = false;
+  let isRunning = false;
+  let selectedFiles = [];
+  let runStartMs = 0;
+  let results = [];
+  let activeResultIndex = 0;
+  let batchZipBlobUrl = null;
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function formatDuration(seconds) {
+    const secs = Math.max(0, Math.round(seconds));
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(s)}` : `${pad(mins)}:${pad(s)}`;
+  }
+
+  function setEngineStatus(state, message) {
+    engineStatusEl.dataset.state = state;
+    engineStatusTextEl.textContent = message;
+  }
+
+  function showGlobalError(title, detail) {
+    globalErrorEl.innerHTML = "";
+    const strong = document.createElement("strong");
+    strong.textContent = title;
+    const span = document.createElement("span");
+    span.textContent = detail;
+    globalErrorEl.appendChild(strong);
+    globalErrorEl.appendChild(span);
+    globalErrorEl.classList.remove("hidden");
+  }
+
+  function clearGlobalError() {
+    globalErrorEl.classList.add("hidden");
+    globalErrorEl.innerHTML = "";
+  }
+
+  function updateOptionsHint() {
+    const ch = optChannelEl.value.trim() || DEFAULTS.channel;
+    const vch = optVoltageChannelEl.value.trim() || DEFAULTS.voltageChannel;
+    const t0 = optTStartEl.value || DEFAULTS.tStart;
+    const vMin = Number(optVMinEl.value);
+    const vMax = Number(optVMaxEl.value);
+    const fmtV = (v) => (v > 0 ? `+${v}` : v < 0 ? `−${Math.abs(v)}` : "0");
+    optionsSummaryHintEl.textContent = `${ch} / ${vch} · t₀ = ${t0} ms · ${fmtV(vMin)} to ${fmtV(vMax)} mV`;
+  }
+
+  function updateRunControls() {
+    const hasFiles = selectedFiles.length > 0;
+    runBtn.disabled = !engineReady || !hasFiles || isRunning;
+    loadDemoBtn.disabled = !engineReady || isRunning;
+    cancelBtn.classList.toggle("hidden", !isRunning);
+    clearFilesBtn.disabled = isRunning;
+
+    if (isRunning) {
+      runBarNoteEl.textContent = "Fitting in background Web Worker — this tab stays responsive.";
+    } else if (!engineReady) {
+      runBarNoteEl.textContent = "Loading Python/SciPy runtime in the background (~25 MB on first visit, cached afterward)…";
+    } else if (!hasFiles) {
+      runBarNoteEl.textContent = "Drop one or more .abf files above to begin.";
+    } else {
+      const n = selectedFiles.length;
+      runBarNoteEl.textContent = `Ready to fit ${n} ${n === 1 ? "recording" : "recordings"} locally in your browser.`;
+    }
+  }
+
+  function renderFileQueue() {
+    if (selectedFiles.length === 0) {
+      fileQueueEl.classList.add("hidden");
+      fileListEl.innerHTML = "";
+      updateRunControls();
+      return;
+    }
+
+    fileQueueEl.classList.remove("hidden");
+    const totalBytes = selectedFiles.reduce((acc, f) => acc + f.size, 0);
+    fileCountLabelEl.textContent = `${selectedFiles.length} ${selectedFiles.length === 1 ? "file" : "files"} selected (${formatBytes(totalBytes)})`;
+
+    fileListEl.innerHTML = "";
+    selectedFiles.forEach((file, idx) => {
+      const li = document.createElement("li");
+      li.className = "file-item";
+
+      const info = document.createElement("div");
+      info.className = "file-item-info";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "file-item-name";
+      nameEl.textContent = file.webkitRelativePath || file.name;
+      nameEl.title = file.webkitRelativePath || file.name;
+
+      const sizeEl = document.createElement("span");
+      sizeEl.className = "file-item-size";
+      sizeEl.textContent = formatBytes(file.size);
+
+      info.appendChild(nameEl);
+      info.appendChild(sizeEl);
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "file-remove-btn";
+      removeBtn.setAttribute("aria-label", `Remove ${file.name}`);
+      removeBtn.textContent = "×";
+      removeBtn.disabled = isRunning;
+      removeBtn.addEventListener("click", () => {
+        if (isRunning) return;
+        selectedFiles.splice(idx, 1);
+        renderFileQueue();
+      });
+
+      li.appendChild(info);
+      li.appendChild(removeBtn);
+      fileListEl.appendChild(li);
+    });
+
+    updateRunControls();
+  }
+
+  function addFiles(fileList) {
+    clearGlobalError();
+    const incoming = Array.from(fileList || []);
+    const abfFiles = incoming.filter((f) => {
+      const name = f.name || "";
+      return name.toLowerCase().endsWith(".abf") && !name.startsWith("._");
+    });
+
+    if (incoming.length > 0 && abfFiles.length === 0) {
+      showGlobalError(
+        "No .abf files found",
+        "Please select Clampfit .abf recordings (files ending in .abf)."
+      );
+      return;
+    }
+
+    // Avoid exact duplicates by name + size + lastModified
+    const seen = new Set(selectedFiles.map((f) => `${f.name}|${f.size}|${f.lastModified}`));
+    for (const f of abfFiles) {
+      const key = `${f.name}|${f.size}|${f.lastModified}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        selectedFiles.push(f);
+      }
+    }
+
+    selectedFiles.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    renderFileQueue();
+  }
+
+  function revokeResultUrls() {
+    for (const item of results) {
+      if (item.paramsUrl) URL.revokeObjectURL(item.paramsUrl);
+      if (item.tracesUrl) URL.revokeObjectURL(item.tracesUrl);
+      if (item.plotUrl) URL.revokeObjectURL(item.plotUrl);
+    }
+    if (batchZipBlobUrl) {
+      URL.revokeObjectURL(batchZipBlobUrl);
+      batchZipBlobUrl = null;
+    }
+  }
+
+  function triggerDownload(url, filename) {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function formatParamValue(col, val) {
+    if (col === "voltage") {
+      return val > 0 ? `+${val} mV` : `${val} mV`;
+    }
+    if (col === "R2") {
+      return Number(val).toFixed(5);
+    }
+    if (col.endsWith("/tot")) {
+      return Number(val).toFixed(4);
+    }
+    const abs = Math.abs(val);
+    if (abs === 0) return "0.000";
+    if (abs >= 1000) return Number(val).toFixed(1);
+    if (abs >= 10) return Number(val).toFixed(2);
+    return Number(val).toFixed(3);
+  }
+
+  function renderResultsSummary(finalSummary = null) {
+    const okItems = results.filter((r) => !r.error);
+    const errItems = results.filter((r) => r.error);
+    const meanR2 =
+      finalSummary && finalSummary.meanR2 !== null
+        ? finalSummary.meanR2
+        : okItems.length > 0
+          ? okItems.reduce((acc, r) => acc + r.meta.meanR2, 0) / okItems.length
+          : null;
+
+    const elapsed = (performance.now() - runStartMs) / 1000;
+    const parts = [];
+    parts.push(`<span class="summary-stat"><strong>${okItems.length}</strong> fitted</span>`);
+    if (errItems.length > 0) {
+      parts.push(`<span class="summary-stat"><strong>${errItems.length}</strong> failed</span>`);
+    }
+    if (meanR2 !== null) {
+      parts.push(`<span class="summary-stat">Mean R² <strong>${meanR2.toFixed(4)}</strong></span>`);
+    }
+    if (finalSummary) {
+      parts.push(`<span class="summary-stat">Time <strong>${formatDuration(elapsed)}</strong></span>`);
+    }
+    resultsSummaryEl.innerHTML = parts.join("");
+  }
+
+  function renderTabs() {
+    if (results.length <= 1) {
+      recordingTabsEl.classList.add("hidden");
+      recordingTabsEl.innerHTML = "";
+      return;
+    }
+
+    recordingTabsEl.classList.remove("hidden");
+    recordingTabsEl.innerHTML = "";
+
+    results.forEach((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.role = "tab";
+      btn.className = "recording-tab";
+      if (idx === activeResultIndex) btn.classList.add("is-active");
+      if (item.error) btn.classList.add("is-error");
+      btn.setAttribute("aria-selected", idx === activeResultIndex ? "true" : "false");
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = item.error ? item.displayName : item.meta.displayName;
+      btn.appendChild(nameSpan);
+
+      const badgeSpan = document.createElement("span");
+      badgeSpan.className = "tab-r2";
+      badgeSpan.textContent = item.error ? "Error" : `R² ${item.meta.meanR2.toFixed(4)}`;
+      btn.appendChild(badgeSpan);
+
+      btn.addEventListener("click", () => {
+        activeResultIndex = idx;
+        renderTabs();
+        renderActiveResult();
+      });
+
+      recordingTabsEl.appendChild(btn);
+    });
+  }
+
+  function renderActiveResult() {
+    const item = results[activeResultIndex];
+    if (!item) {
+      recordingDetailEl.innerHTML = "";
+      return;
+    }
+
+    recordingDetailEl.innerHTML = "";
+
+    if (item.error) {
+      const errBox = document.createElement("div");
+      errBox.className = "alert-error";
+      errBox.style.marginTop = "0";
+      const strong = document.createElement("strong");
+      strong.textContent = `Could not fit ${item.displayName}`;
+      const p = document.createElement("span");
+      p.textContent = item.message;
+      errBox.appendChild(strong);
+      errBox.appendChild(p);
+      recordingDetailEl.appendChild(errBox);
+      return;
+    }
+
+    const { meta } = item;
+
+    // Toolbar
+    const toolbar = document.createElement("div");
+    toolbar.className = "recording-toolbar";
+
+    const metaBlock = document.createElement("div");
+    metaBlock.className = "recording-meta";
+    const h3 = document.createElement("h3");
+    h3.textContent = meta.displayName;
+    const sub = document.createElement("div");
+    sub.className = "recording-meta-sub";
+    const vLoStr = meta.vLo > 0 ? `+${meta.vLo}` : `${meta.vLo}`;
+    const vHiStr = meta.vHi > 0 ? `+${meta.vHi}` : `${meta.vHi}`;
+    sub.textContent =
+      `${meta.channelName} (${meta.units}) · ${meta.sweepCount} sweeps (${vLoStr} to ${vHiStr} mV) · ` +
+      `window ${meta.tStartMs.toFixed(1)}–${meta.tEndMs.toFixed(1)} ms · mean R² = ${meta.meanR2.toFixed(4)}`;
+    metaBlock.appendChild(h3);
+    metaBlock.appendChild(sub);
+
+    const dlGroup = document.createElement("div");
+    dlGroup.className = "recording-downloads";
+
+    const dlParamsBtn = document.createElement("button");
+    dlParamsBtn.type = "button";
+    dlParamsBtn.className = "btn btn-secondary btn-sm";
+    dlParamsBtn.textContent = "Parameters CSV";
+    dlParamsBtn.addEventListener("click", () => triggerDownload(item.paramsUrl, meta.paramsFilename));
+
+    const dlTracesBtn = document.createElement("button");
+    dlTracesBtn.type = "button";
+    dlTracesBtn.className = "btn btn-secondary btn-sm";
+    dlTracesBtn.textContent = "Traces & Fits CSV";
+    dlTracesBtn.addEventListener("click", () => triggerDownload(item.tracesUrl, meta.tracesFilename));
+
+    const dlPlotBtn = document.createElement("button");
+    dlPlotBtn.type = "button";
+    dlPlotBtn.className = "btn btn-secondary btn-sm";
+    dlPlotBtn.textContent = "Plot PNG";
+    dlPlotBtn.addEventListener("click", () => triggerDownload(item.plotUrl, meta.plotFilename));
+
+    dlGroup.appendChild(dlParamsBtn);
+    dlGroup.appendChild(dlTracesBtn);
+    dlGroup.appendChild(dlPlotBtn);
+
+    toolbar.appendChild(metaBlock);
+    toolbar.appendChild(dlGroup);
+    recordingDetailEl.appendChild(toolbar);
+
+    // 5x3 Plot preview
+    const plotContainer = document.createElement("div");
+    plotContainer.className = "plot-container";
+
+    const img = document.createElement("img");
+    img.className = "plot-img";
+    img.src = item.plotUrl;
+    img.alt = `5x3 traces and parameter fits for ${meta.displayName}`;
+    img.addEventListener("click", () => openLightbox(item.plotUrl, img.alt));
+
+    const caption = document.createElement("div");
+    caption.className = "plot-caption";
+    caption.innerHTML = `<span>${meta.plotFilename}</span><span>Click image to zoom full size</span>`;
+
+    plotContainer.appendChild(img);
+    plotContainer.appendChild(caption);
+    recordingDetailEl.appendChild(plotContainer);
+
+    // Parameters table
+    const tableSection = document.createElement("div");
+    tableSection.className = "table-section";
+
+    const tableHeader = document.createElement("div");
+    tableHeader.className = "table-header";
+
+    const h4 = document.createElement("h4");
+    h4.textContent = `Fitted Parameters (${meta.paramsFilename})`;
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-secondary btn-sm";
+    copyBtn.textContent = "Copy table (TSV for Excel / Prism)";
+    copyBtn.addEventListener("click", async () => {
+      const headerLine = meta.columns.join("\t");
+      const dataLines = meta.rows.map((r) => r.join("\t"));
+      const tsv = [headerLine, ...dataLines].join("\n");
+      try {
+        await navigator.clipboard.writeText(tsv);
+        copyBtn.textContent = "Copied!";
+        setTimeout(() => {
+          copyBtn.textContent = "Copy table (TSV for Excel / Prism)";
+        }, 1800);
+      } catch {
+        copyBtn.textContent = "Copy failed — use CSV button";
+      }
+    });
+
+    tableHeader.appendChild(h4);
+    tableHeader.appendChild(copyBtn);
+    tableSection.appendChild(tableHeader);
+
+    const tableScroll = document.createElement("div");
+    tableScroll.className = "table-scroll";
+
+    const table = document.createElement("table");
+    table.className = "params-table";
+
+    const thead = document.createElement("thead");
+    const trHead = document.createElement("tr");
+    meta.columns.forEach((col) => {
+      const th = document.createElement("th");
+      th.textContent = col;
+      trHead.appendChild(th);
+    });
+    thead.appendChild(trHead);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    meta.rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      row.forEach((val, cIdx) => {
+        const td = document.createElement("td");
+        const col = meta.columns[cIdx];
+        td.textContent = formatParamValue(col, val);
+        if (col === "R2") td.className = "r2-cell";
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+
+    tableScroll.appendChild(table);
+    tableSection.appendChild(tableScroll);
+    recordingDetailEl.appendChild(tableSection);
+  }
+
+  function openLightbox(src, alt) {
+    lightboxImgEl.src = src;
+    lightboxImgEl.alt = alt;
+    lightboxEl.classList.remove("hidden");
+  }
+
+  function closeLightbox() {
+    lightboxEl.classList.add("hidden");
+    lightboxImgEl.src = "";
+  }
+
+  function spawnWorker() {
+    if (worker) {
+      worker.terminate();
+    }
+    engineReady = false;
+    setEngineStatus("loading", "Initializing Python runtime…");
+    updateRunControls();
+
+    worker = new Worker("./worker.js");
+    worker.onmessage = handleWorkerMessage;
+    worker.onerror = (err) => {
+      isRunning = false;
+      engineReady = false;
+      setEngineStatus("error", "Worker error");
+      showGlobalError("Background worker crashed", err.message || "Reload the page to try again.");
+      updateRunControls();
+    };
+  }
+
+  function handleWorkerMessage(event) {
+    const msg = event.data || {};
+
+    if (msg.type === "status") {
+      setEngineStatus(msg.state, msg.message);
+      if (msg.state === "ready") {
+        engineReady = true;
+        updateRunControls();
+      }
+      return;
+    }
+
+    if (msg.type === "init_error") {
+      engineReady = false;
+      showGlobalError(
+        "Could not load the in-browser Python runtime",
+        `${msg.message}. If your network blocks cdn.jsdelivr.net or pypi.org, ask IT to allow them or run Kdecay.py locally.`
+      );
+      updateRunControls();
+      return;
+    }
+
+    if (msg.type === "progress") {
+      const frac = Math.min(Math.max(msg.completedUnits / Math.max(msg.totalFiles, 1), 0), 1);
+      const pct = (frac * 100).toFixed(1);
+      const elapsed = (performance.now() - runStartMs) / 1000;
+      let etaText = "--:--";
+      if (frac > 0.01 && frac < 1) {
+        etaText = formatDuration((elapsed * (1 - frac)) / frac);
+      } else if (frac >= 1) {
+        etaText = "00:00";
+      }
+
+      progressLabelEl.textContent = msg.detail;
+      progressMetricsEl.textContent = `${pct}% · ${formatDuration(elapsed)} elapsed · ETA ${etaText}`;
+      progressFillEl.style.width = `${pct}%`;
+      return;
+    }
+
+    if (msg.type === "file_done") {
+      const paramsUrl = URL.createObjectURL(new Blob([msg.paramsBuffer], { type: "text/csv;charset=utf-8" }));
+      const tracesUrl = URL.createObjectURL(new Blob([msg.tracesBuffer], { type: "text/csv;charset=utf-8" }));
+      const plotUrl = URL.createObjectURL(new Blob([msg.plotBuffer], { type: "image/png" }));
+
+      results.push({
+        error: false,
+        meta: msg.meta,
+        paramsUrl,
+        tracesUrl,
+        plotUrl,
+      });
+
+      resultsSectionEl.classList.remove("hidden");
+      renderResultsSummary();
+      renderTabs();
+      if (results.length === 1) {
+        activeResultIndex = 0;
+        renderActiveResult();
+      }
+      return;
+    }
+
+    if (msg.type === "file_error") {
+      results.push({
+        error: true,
+        displayName: msg.displayName,
+        message: msg.message,
+      });
+
+      resultsSectionEl.classList.remove("hidden");
+      renderResultsSummary();
+      renderTabs();
+      if (results.length === 1) {
+        activeResultIndex = 0;
+        renderActiveResult();
+      }
+      return;
+    }
+
+    if (msg.type === "batch_done") {
+      isRunning = false;
+      setEngineStatus("ready", "Python ready · Runs locally in browser");
+
+      if (msg.zipBuffer) {
+        batchZipBlobUrl = URL.createObjectURL(new Blob([msg.zipBuffer], { type: "application/zip" }));
+        downloadZipBtn.disabled = false;
+      } else {
+        downloadZipBtn.disabled = true;
+      }
+
+      const elapsed = (performance.now() - runStartMs) / 1000;
+      progressFillEl.style.width = "100%";
+      progressLabelEl.textContent = `Completed ${msg.successCount} of ${msg.successCount + msg.errorCount} file(s)`;
+      progressMetricsEl.textContent = `100% · ${formatDuration(elapsed)} total`;
+
+      renderResultsSummary({ meanR2: msg.meanR2 });
+      renderTabs();
+      renderActiveResult();
+      renderFileQueue();
+      return;
+    }
+
+    if (msg.type === "demo_ready") {
+      loadDemoBtn.textContent = "Try Sample Recording";
+      const demoFile = new File([msg.buffer], msg.name, { type: "application/octet-stream" });
+      addFiles([demoFile]);
+      return;
+    }
+
+    if (msg.type === "batch_error") {
+      isRunning = false;
+      loadDemoBtn.textContent = "Try Sample Recording";
+      setEngineStatus("ready", "Python ready · Runs locally in browser");
+      showGlobalError("Analysis stopped with an error", msg.message);
+      renderFileQueue();
+    }
+  }
+
+  async function startAnalysis() {
+    if (!engineReady || isRunning || selectedFiles.length === 0) return;
+
+    const tStart = Number(optTStartEl.value);
+    const vMin = parseInt(optVMinEl.value, 10);
+    const vMax = parseInt(optVMaxEl.value, 10);
+    const channel = optChannelEl.value.trim() || DEFAULTS.channel;
+    const voltageChannel = optVoltageChannelEl.value.trim() || DEFAULTS.voltageChannel;
+
+    if (!Number.isFinite(tStart) || !Number.isFinite(vMin) || !Number.isFinite(vMax) || vMin > vMax) {
+      showGlobalError("Invalid fitting options", "Check that t₀ is a valid number and Min Voltage ≤ Max Voltage.");
+      return;
+    }
+
+    clearGlobalError();
+    revokeResultUrls();
+    results = [];
+    activeResultIndex = 0;
+    downloadZipBtn.disabled = true;
+    resultsSectionEl.classList.add("hidden");
+    recordingDetailEl.innerHTML = "";
+    recordingTabsEl.innerHTML = "";
+
+    isRunning = true;
+    runStartMs = performance.now();
+    setEngineStatus("running", "Fitting traces…");
+    progressPanelEl.classList.remove("hidden");
+    progressFillEl.style.width = "0%";
+    progressLabelEl.textContent = "Reading selected .abf files…";
+    progressMetricsEl.textContent = "0%";
+    renderFileQueue();
+
+    try {
+      const payloadFiles = [];
+      const transfers = [];
+      for (const file of selectedFiles) {
+        const buffer = await file.arrayBuffer();
+        payloadFiles.push({ name: file.name, buffer });
+        transfers.push(buffer);
+      }
+
+      worker.postMessage(
+        {
+          type: "run",
+          files: payloadFiles,
+          options: { channel, voltageChannel, tStart, vMin, vMax },
+        },
+        transfers
+      );
+    } catch (err) {
+      isRunning = false;
+      setEngineStatus("ready", "Python ready · Runs locally in browser");
+      showGlobalError("Failed to read local files", err.message || String(err));
+      renderFileQueue();
+    }
+  }
+
+  function cancelAnalysis() {
+    if (!isRunning) return;
+    isRunning = false;
+    progressLabelEl.textContent = "Cancelled — restarting Python worker…";
+    progressMetricsEl.textContent = "";
+    spawnWorker();
+    renderFileQueue();
+  }
+
+  // Event wiring
+  browseFilesBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    fileInputEl.click();
+  });
+
+  browseFolderBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    folderInputEl.click();
+  });
+
+  loadDemoBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!engineReady || isRunning) return;
+    loadDemoBtn.disabled = true;
+    loadDemoBtn.textContent = "Generating demo…";
+    worker.postMessage({ type: "make_demo" });
+  });
+
+  dropzoneEl.addEventListener("click", () => fileInputEl.click());
+  dropzoneEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInputEl.click();
+    }
+  });
+
+  dropzoneEl.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzoneEl.classList.add("is-dragover");
+  });
+
+  dropzoneEl.addEventListener("dragleave", () => {
+    dropzoneEl.classList.remove("is-dragover");
+  });
+
+  dropzoneEl.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzoneEl.classList.remove("is-dragover");
+    if (e.dataTransfer && e.dataTransfer.files) {
+      addFiles(e.dataTransfer.files);
+    }
+  });
+
+  fileInputEl.addEventListener("change", () => {
+    addFiles(fileInputEl.files);
+    fileInputEl.value = "";
+  });
+
+  folderInputEl.addEventListener("change", () => {
+    addFiles(folderInputEl.files);
+    folderInputEl.value = "";
+  });
+
+  clearFilesBtn.addEventListener("click", () => {
+    if (isRunning) return;
+    selectedFiles = [];
+    renderFileQueue();
+  });
+
+  [optChannelEl, optVoltageChannelEl, optTStartEl, optVMinEl, optVMaxEl].forEach((input) => {
+    input.addEventListener("input", updateOptionsHint);
+  });
+
+  resetOptionsBtn.addEventListener("click", () => {
+    optChannelEl.value = DEFAULTS.channel;
+    optVoltageChannelEl.value = DEFAULTS.voltageChannel;
+    optTStartEl.value = DEFAULTS.tStart.toFixed(1);
+    optVMinEl.value = DEFAULTS.vMin;
+    optVMaxEl.value = DEFAULTS.vMax;
+    updateOptionsHint();
+  });
+
+  runBtn.addEventListener("click", startAnalysis);
+  cancelBtn.addEventListener("click", cancelAnalysis);
+
+  downloadZipBtn.addEventListener("click", () => {
+    if (!batchZipBlobUrl) return;
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerDownload(batchZipBlobUrl, `kdecay_results_${stamp}.zip`);
+  });
+
+  lightboxCloseBtn.addEventListener("click", closeLightbox);
+  lightboxEl.addEventListener("click", (e) => {
+    if (e.target === lightboxEl) closeLightbox();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !lightboxEl.classList.contains("hidden")) {
+      closeLightbox();
+    }
+  });
+
+  // Boot
+  updateOptionsHint();
+  spawnWorker();
+})();

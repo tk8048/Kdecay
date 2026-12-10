@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kdecay — Voltage-Clamp Current Decay Fitter</title>
+  <meta
+    name="description"
+    content="Batch-fit voltage-clamp current traces from Clampfit .abf recordings to a 9-parameter activation/inactivation model directly in your browser. No Python installation required."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23172026'/%3E%3Cpath d='M4 23h3.5c1.3 0 1.8-15 3.3-15 1.5 0 2.3 6 5.2 9s6.8 4.2 12 4.6' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 18h2.5c1 0 1.4-12 2.5-12 1.2 0 1.8 4.8 4 7.2 2.2 2.4 5.2 3.3 9 3.6" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Kdecay</h1>
+          <p class="brand-subtitle">Voltage-Clamp Current Decay Fitter for Clampfit <code>.abf</code> Files</p>
+        </div>
+      </div>
+
+      <div class="header-meta">
+        <div id="engine-status" class="engine-status" data-state="loading" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="engine-status-text">Initializing Python runtime…</span>
+        </div>
+        <a
+          class="repo-link"
+          href="https://github.com/tk8048/Kdecay"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="View source code and CLI documentation on GitHub"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+          </svg>
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <section class="privacy-strip" aria-label="Local execution notice">
+      <div class="privacy-strip-left">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+        <span>
+          <strong>Runs 100% locally in your browser.</strong>
+          No Python installation needed — your <code>.abf</code> recordings never leave your computer.
+        </span>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="upload-card-title">
+      <div class="card-header">
+        <h2 id="upload-card-title" class="card-title">1. Select Clampfit Recordings</h2>
+      </div>
+      <div class="card-body">
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop .abf files here or click to select">
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <p class="dropzone-title">Drop <code>.abf</code> files here</p>
+          <p class="dropzone-sub">Upload one recording or batch-analyze an entire folder of Clampfit files</p>
+          <div class="dropzone-actions">
+            <button type="button" id="browse-files-btn" class="btn btn-secondary">Choose .abf Files</button>
+            <button type="button" id="browse-folder-btn" class="btn btn-secondary">Choose Folder</button>
+            <button type="button" id="load-demo-btn" class="btn btn-ghost" disabled title="Generate a synthetic 19-sweep voltage-clamp .abf file locally to test the fitter">
+              Try Sample Recording
+            </button>
+          </div>
+          <input id="file-input" type="file" accept=".abf,.ABF" multiple class="hidden" />
+          <input id="folder-input" type="file" webkitdirectory directory multiple class="hidden" />
+        </div>
+
+        <div id="file-queue" class="file-queue hidden">
+          <div class="file-queue-header">
+            <span id="file-count-label">0 files selected</span>
+            <button type="button" id="clear-files-btn" class="btn btn-ghost btn-sm">Clear all</button>
+          </div>
+          <ul id="file-list" class="file-list"></ul>
+        </div>
+
+        <details class="options-details">
+          <summary class="options-summary">
+            <span>Fitting Parameters</span>
+            <span id="options-summary-hint" class="options-summary-hint">IN 0C / IN 1 · t₀ = 12 ms · −20 to +100 mV</span>
+          </summary>
+          <div class="options-grid">
+            <div class="field">
+              <label for="opt-channel">Current Channel</label>
+              <input id="opt-channel" type="text" value="IN 0C" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="opt-voltage-channel">Voltage Channel</label>
+              <input id="opt-voltage-channel" type="text" value="IN 1" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="opt-t-start">Stimulus Onset t₀ (ms)</label>
+              <input id="opt-t-start" type="number" step="0.5" value="12.0" />
+            </div>
+            <div class="field">
+              <label for="opt-v-min">Min Voltage (mV)</label>
+              <input id="opt-v-min" type="number" step="10" value="-20" />
+            </div>
+            <div class="field">
+              <label for="opt-v-max">Max Voltage (mV)</label>
+              <input id="opt-v-max" type="number" step="10" value="100" />
+            </div>
+          </div>
+          <div class="options-footer">
+            <button type="button" id="reset-options-btn" class="btn btn-ghost btn-sm">Reset defaults</button>
+          </div>
+        </details>
+
+        <div class="run-bar">
+          <span id="run-bar-note" class="run-bar-note">Waiting for Python runtime to finish loading…</span>
+          <div class="run-bar-actions">
+            <button type="button" id="cancel-btn" class="btn btn-danger-ghost hidden">Cancel</button>
+            <button type="button" id="run-btn" class="btn btn-primary btn-lg" disabled>
+              Run Kdecay Fitting
+            </button>
+          </div>
+        </div>
+
+        <div id="progress-panel" class="progress-panel hidden" aria-live="polite">
+          <div class="progress-top">
+            <span id="progress-label" class="progress-label">Starting…</span>
+            <span id="progress-metrics" class="progress-metrics">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div id="global-error" class="alert-error hidden" role="alert"></div>
+      </div>
+    </section>
+
+    <section id="results-section" class="card hidden" aria-labelledby="results-card-title">
+      <div class="card-header">
+        <div>
+          <h2 id="results-card-title" class="card-title">2. Fitted Results</h2>
+          <div id="results-summary" class="results-summary"></div>
+        </div>
+        <button type="button" id="download-zip-btn" class="btn btn-primary" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          Download All Results (.zip)
+        </button>
+      </div>
+
+      <div id="recording-tabs" class="recording-tabs hidden" role="tablist" aria-label="Processed recordings"></div>
+
+      <div id="recording-detail" class="card-body"></div>
+    </section>
+
+    <details class="model-details">
+      <summary>
+        <span>Model &amp; Output Reference</span>
+        <span class="options-summary-hint">9-parameter shared activation-gate model</span>
+      </summary>
+      <div class="model-body">
+        <p>
+          Each selected voltage sweep is fitted from stimulus onset (<code>t = 0 ms</code>, mapped from <code>t₀</code>)
+          through <code>1.0 ms</code> before the step-off capacitive transient using multi-start Variable Projection (NNLS)
+          followed by bounded Trust-Region Reflective nonlinear least squares with an exact analytical Jacobian:
+        </p>
+        <div class="equation-box">
+          y(t) = (1 − exp(−t / Tr)) · [ yinf + K·exp(−t / Td) + A·exp(−t / Te) + B / (1 + exp((t − ts) / w)) ]
+        </div>
+        <p>
+          Kinetic ordering <code>Tr &lt; Td &lt; Te</code> is enforced with non-negative amplitudes
+          (<code>K, A, B, yinf ≥ 0</code>). For each recording, three files are exported inside <code>results/</code>:
+        </p>
+        <ul class="param-list">
+          <li><code>&lt;name&gt;_parameters.csv</code> — 9 fitted parameters, amplitude fractions (<code>k/tot</code>, <code>A/tot</code>, <code>B/tot</code>, <code>yinf/tot</code>), and <code>R2</code> per voltage</li>
+          <li><code>&lt;name&gt;_traces_and_fits.csv</code> — time-aligned actual data and fitted curve triplets from lowest to highest voltage</li>
+          <li><code>&lt;name&gt;_fits.png</code> — 5×3 summary figure (overlay traces + 14 parameter-vs-voltage plots)</li>
+        </ul>
+      </div>
+    </details>
+  </main>
+
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Full-size plot preview">
+    <button type="button" id="lightbox-close" class="lightbox-close">Close (Esc)</button>
+    <img id="lightbox-img" alt="Full-size Kdecay 5x3 fit summary" />
+  </div>
+
+  <footer class="site-footer">
+    Powered by <a href="https://pyodide.org" target="_blank" rel="noopener noreferrer">Pyodide</a> (WebAssembly Python) running
+    <a href="https://github.com/tk8048/Kdecay/blob/main/Kdecay.py" target="_blank" rel="noopener noreferrer">Kdecay.py</a> locally in your browser.
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
