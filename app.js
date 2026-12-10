@@ -736,15 +736,39 @@
     return [];
   }
 
+  async function collectFilesFromHandle(handle, prefix = "") {
+    if (!handle) return [];
+    if (handle.kind === "file") {
+      const file = await handle.getFile();
+      const rel = prefix ? `${prefix}/${file.name}` : file.name;
+      try {
+        Object.defineProperty(file, "_relativePath", { value: rel, configurable: true });
+      } catch {
+        file._relativePath = rel;
+      }
+      return [file];
+    }
+    if (handle.kind === "directory") {
+      if (handle.name === "__MACOSX") return [];
+      const nextPrefix = prefix ? `${prefix}/${handle.name}` : handle.name;
+      const results = [];
+      for await (const child of handle.values()) {
+        results.push(...(await collectFilesFromHandle(child, nextPrefix)));
+      }
+      return results;
+    }
+    return [];
+  }
+
   async function extractDroppedFiles(dataTransfer) {
     if (!dataTransfer) return { files: [], hasDirectory: false };
 
-    // Must extract webkitGetAsEntry() synchronously before any await, because
-    // DataTransferItemList is cleared by the browser once the drop handler yields.
-    const items = Array.from(dataTransfer.items || []);
+    // Must extract webkitGetAsEntry() / getAsFileSystemHandle() synchronously before any await,
+    // because DataTransferItemList is cleared by the browser once the drop handler yields.
+    const items = Array.from(dataTransfer.items || []).filter((item) => item.kind === "file");
+
     const entries = items
-      .filter((item) => item.kind === "file" && typeof item.webkitGetAsEntry === "function")
-      .map((item) => item.webkitGetAsEntry())
+      .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null))
       .filter(Boolean);
 
     if (entries.length > 0) {
@@ -753,8 +777,23 @@
       return { files: collected, hasDirectory };
     }
 
+    const handlePromises = items
+      .map((item) => (typeof item.getAsFileSystemHandle === "function" ? item.getAsFileSystemHandle() : null))
+      .filter(Boolean);
+
+    if (handlePromises.length > 0) {
+      const handles = (await Promise.all(handlePromises)).filter(Boolean);
+      const hasDirectory = handles.some((h) => h.kind === "directory");
+      const collected = (await Promise.all(handles.map((h) => collectFilesFromHandle(h)))).flat();
+      return { files: collected, hasDirectory };
+    }
+
     return { files: Array.from(dataTransfer.files || []), hasDirectory: false };
   }
+
+  // Prevent browser from opening dropped files/folders if dropped slightly outside dropzone
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => e.preventDefault());
 
   // Event wiring
   browseFilesBtn.addEventListener("click", (e) => {
