@@ -679,6 +679,13 @@ body {
   flex-wrap: wrap;
 }
 
+.results-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .summary-stat {
   display: inline-flex;
   align-items: baseline;

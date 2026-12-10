@@ -25,7 +25,7 @@ async function initEngine() {
     micropip.destroy();
 
     postStatus("loading", "Loading Kdecay.py…");
-    importScripts("./kdecay_source.js");
+    importScripts("./kdecay_source.js?v=4");
     if (typeof self.KDECAY_SOURCE !== "string" || !self.KDECAY_SOURCE) {
       throw new Error("Could not load bundled Kdecay.py source");
     }
@@ -49,8 +49,10 @@ import Kdecay
 
 IN_DIR = Path("/tmp/kdecay_in")
 OUT_DIR = Path("/tmp/kdecay_out")
+BATCH_PARAM_DFS = []
 
 def reset_workspace():
+    BATCH_PARAM_DFS.clear()
     for d in (IN_DIR, OUT_DIR):
         if d.exists():
             shutil.rmtree(d)
@@ -80,6 +82,7 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
         params_csv, traces_csv, plot_png = Kdecay.save_recording_outputs(res, OUT_DIR)
 
         df = res.parameters_dataframe()
+        BATCH_PARAM_DFS.append((str(display_name), df))
         columns = list(df.columns)
         rows = []
         for _, row in df.iterrows():
@@ -115,21 +118,24 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
             in_path.unlink()
         gc.collect()
 
-def build_results_zip():
+def finalize_batch():
+    combined_csv = Kdecay.save_combined_parameters(BATCH_PARAM_DFS, OUT_DIR)
+    combined_bytes = combined_csv.read_bytes()
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(OUT_DIR.iterdir()):
             if f.is_file():
                 zf.write(f, arcname=f"results/{f.name}")
-    data = buf.getvalue()
+    zip_bytes = buf.getvalue()
     reset_workspace()
-    return data
+    return combined_bytes, zip_bytes
 `);
 
     pyRunner = {
       resetWorkspace: pyodide.globals.get("reset_workspace"),
       processSingleFile: pyodide.globals.get("process_single_file"),
-      buildResultsZip: pyodide.globals.get("build_results_zip"),
+      finalizeBatch: pyodide.globals.get("finalize_batch"),
     };
 
     postStatus("ready", "Ready");
@@ -278,22 +284,36 @@ async function runBatch(files, options) {
     }
 
     let zipBuffer = null;
+    let combinedParamsBuffer = null;
     if (successCount > 0) {
-      const pyZipBytes = pyRunner.buildResultsZip();
+      const pyFinal = pyRunner.finalizeBatch();
+      const pyCombinedBytes = pyFinal.get(0);
+      const pyZipBytes = pyFinal.get(1);
+
+      const combinedUint8 = pyCombinedBytes.toJs({ create_proxies: false });
       const zipUint8 = pyZipBytes.toJs({ create_proxies: false });
+
+      pyCombinedBytes.destroy();
       pyZipBytes.destroy();
+      pyFinal.destroy();
+
+      combinedParamsBuffer = combinedUint8.buffer;
       zipBuffer = zipUint8.buffer;
     } else {
       pyRunner.resetWorkspace();
     }
 
-    const transfer = zipBuffer ? [zipBuffer] : [];
+    const transfer = [];
+    if (combinedParamsBuffer) transfer.push(combinedParamsBuffer);
+    if (zipBuffer) transfer.push(zipBuffer);
+
     self.postMessage(
       {
         type: "batch_done",
         successCount,
         errorCount,
         meanR2: successCount > 0 ? r2Sum / successCount : null,
+        combinedParamsBuffer,
         zipBuffer,
       },
       transfer

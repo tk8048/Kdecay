@@ -19,7 +19,7 @@
     type="image/svg+xml"
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23172026'/%3E%3Cpath d='M4 23h3.5c1.3 0 1.8-15 3.3-15 1.5 0 2.3 6 5.2 9s6.8 4.2 12 4.6' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
   />
-  <link rel="stylesheet" href="./styles.css?v=3" />
+  <link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
   <header class="site-header">
@@ -188,14 +188,24 @@
           <h2 id="results-card-title" class="card-title">2. Fitted Results</h2>
           <div id="results-summary" class="results-summary"></div>
         </div>
-        <button type="button" id="download-zip-btn" class="btn btn-primary" disabled>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-          Download All Results (.zip)
-        </button>
+        <div class="results-header-actions">
+          <button type="button" id="download-all-params-btn" class="btn btn-secondary" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            All Parameters CSV
+          </button>
+          <button type="button" id="download-zip-btn" class="btn btn-primary" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Download All Results (.zip)
+          </button>
+        </div>
       </div>
 
       <div id="recording-tabs" class="recording-tabs hidden" role="tablist" aria-label="Processed recordings"></div>
@@ -217,8 +227,9 @@
         <div class="equation-box">
           y(t) = (1 − exp(−t / Tr)) · [ yinf + K·exp(−t / Td) + A·exp(−t / Te) + B / (1 + exp((t − ts) / w)) ]
         </div>
-        <p>For each recording, three files are exported inside <code>results/</code>:</p>
+        <p>Outputs are exported inside <code>results/</code>:</p>
         <ul class="param-list">
+          <li><code>all_parameters.csv</code> — combined parameters across every recording in the run with a leading <code>file name</code> column, grouped sequentially by voltage (all <code>-20 mV</code> rows, then all <code>-10 mV</code> rows, etc.)</li>
           <li><code>&lt;name&gt;_parameters.csv</code> — 9 fitted parameters, amplitude fractions (<code>k/tot</code>, <code>A/tot</code>, <code>B/tot</code>, <code>yinf/tot</code>), and <code>R2</code> per voltage</li>
           <li><code>&lt;name&gt;_traces_and_fits.csv</code> — time-aligned actual data and fitted curve triplets from lowest to highest voltage</li>
           <li><code>&lt;name&gt;_fits.png</code> — 5×3 summary figure (overlay traces + 14 parameter-vs-voltage plots)</li>
@@ -232,6 +243,6 @@
     <img id="lightbox-img" alt="Full-size Kdecay 5x3 fit summary" />
   </div>
 
-  <script src="./app.js?v=3"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>

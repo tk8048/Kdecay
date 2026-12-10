@@ -86,6 +86,25 @@ class TraceFitResult:
         }
 
 
+PARAMETER_COLUMNS = [
+    "voltage",
+    "K",
+    "Tr",
+    "Td",
+    "A",
+    "Te",
+    "B",
+    "ts",
+    "w",
+    "yinf",
+    "k/tot",
+    "A/tot",
+    "B/tot",
+    "yinf/tot",
+    "R2",
+]
+
+
 @dataclass
 class RecordingFitResult:
     name: str
@@ -97,24 +116,7 @@ class RecordingFitResult:
     traces: list[TraceFitResult]
 
     def parameters_dataframe(self) -> pd.DataFrame:
-        cols = [
-            "voltage",
-            "K",
-            "Tr",
-            "Td",
-            "A",
-            "Te",
-            "B",
-            "ts",
-            "w",
-            "yinf",
-            "k/tot",
-            "A/tot",
-            "B/tot",
-            "yinf/tot",
-            "R2",
-        ]
-        return pd.DataFrame([tr.parameter_row() for tr in self.traces], columns=cols)
+        return pd.DataFrame([tr.parameter_row() for tr in self.traces], columns=PARAMETER_COLUMNS)
 
     def traces_dataframe(self) -> pd.DataFrame:
         max_len = max((len(tr.t_ms) for tr in self.traces), default=0)
@@ -563,6 +565,54 @@ def save_recording_outputs(result: RecordingFitResult, outdir: str | Path) -> tu
     return params_csv, traces_csv, plot_png
 
 
+def combine_parameter_dataframes(
+    named_dfs: list[tuple[str, pd.DataFrame]],
+) -> pd.DataFrame:
+    """Combine per-recording parameter tables grouped by ascending voltage.
+
+    Columns match ``_parameters.csv`` with an extra leading ``file name`` column.
+    Rows list all cells at the lowest voltage (e.g. -20 mV), immediately followed
+    by all cells at the next voltage (-10 mV), and so on with no blank rows.
+    """
+    cols = ["file name", *PARAMETER_COLUMNS]
+    if not named_dfs:
+        return pd.DataFrame(columns=cols)
+
+    frames: list[pd.DataFrame] = []
+    for file_idx, (file_name, df) in enumerate(named_dfs):
+        if df.empty:
+            continue
+        tagged = df.copy()
+        tagged.insert(0, "file name", file_name)
+        tagged["_file_order"] = file_idx
+        frames.append(tagged)
+
+    if not frames:
+        return pd.DataFrame(columns=cols)
+
+    combined = pd.concat(frames, ignore_index=True)
+    combined = combined.sort_values(by=["voltage", "_file_order"], kind="mergesort")
+    return combined[cols].reset_index(drop=True)
+
+
+def combined_parameters_dataframe(results: list[RecordingFitResult]) -> pd.DataFrame:
+    """Combine parameter tables across a list of RecordingFitResult objects."""
+    return combine_parameter_dataframes([(res.name, res.parameters_dataframe()) for res in results])
+
+
+def save_combined_parameters(
+    named_dfs: list[tuple[str, pd.DataFrame]],
+    outdir: str | Path,
+    filename: str = "all_parameters.csv",
+) -> Path:
+    """Write the combined voltage-grouped parameters CSV for an entire run."""
+    out_path = Path(outdir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    combined_csv = out_path / filename
+    combine_parameter_dataframes(named_dfs).to_csv(combined_csv, index=False)
+    return combined_csv
+
+
 def _resolve_abf_files(inputs: list[str], recursive: bool = False) -> list[Path]:
     """Expand any directory arguments into sorted lists of .abf files."""
     resolved: list[Path] = []
@@ -729,6 +779,7 @@ def main() -> None:
 
     progress = _TerminalProgressBar(total_files=len(abf_files))
     file_r2s: list[float] = []
+    named_param_dfs: list[tuple[str, pd.DataFrame]] = []
 
     for idx, f in enumerate(abf_files, start=1):
         completed_before = idx - 1
@@ -751,9 +802,13 @@ def main() -> None:
         )
         progress.update(completed_before + 0.96, completed_before, f"{f.name} (saving)")
         save_recording_outputs(res, outdir)
+        named_param_dfs.append((res.name, res.parameters_dataframe()))
         mean_r2 = float(np.mean([tr.r_squared for tr in res.traces]))
         file_r2s.append(mean_r2)
         progress.complete_file(idx, f.name, mean_r2)
+
+    if named_param_dfs:
+        save_combined_parameters(named_param_dfs, outdir)
 
     elapsed = _format_duration(time.monotonic() - progress.start_time)
     overall_r2 = float(np.mean(file_r2s)) if file_r2s else 0.0
