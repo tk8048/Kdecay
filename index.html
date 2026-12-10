@@ -19,7 +19,7 @@
     type="image/svg+xml"
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23172026'/%3E%3Cpath d='M4 23h3.5c1.3 0 1.8-15 3.3-15 1.5 0 2.3 6 5.2 9s6.8 4.2 12 4.6' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
   />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
   <header class="site-header">
@@ -62,7 +62,7 @@
         <h2 id="upload-card-title" class="card-title">1. Select Clampfit Recordings</h2>
       </div>
       <div class="card-body">
-        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop .abf files or folders here or click to select">
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop .abf files or folders here or click to upload">
           <div class="dropzone-icon" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -73,12 +73,50 @@
           <p class="dropzone-title">Drop <code>.abf</code> files or folders here</p>
           <p class="dropzone-sub">Upload one recording or batch-analyze an entire folder of Clampfit files</p>
           <div class="dropzone-actions">
-            <button type="button" id="browse-files-btn" class="btn btn-secondary">Choose .abf Files</button>
-            <button type="button" id="browse-folder-btn" class="btn btn-secondary">Choose Folder</button>
+            <div id="upload-menu-wrap" class="upload-menu-wrap">
+              <button
+                type="button"
+                id="upload-menu-btn"
+                class="btn btn-secondary"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="upload-menu"
+              >
+                Upload Files or Folder
+                <svg class="btn-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+              <div id="upload-menu" class="upload-menu hidden" role="menu">
+                <label for="file-input" class="upload-menu-item" role="menuitem" tabindex="0">
+                  Select .abf Files…
+                </label>
+                <label for="folder-input" class="upload-menu-item" role="menuitem" tabindex="0">
+                  Select Folder…
+                </label>
+              </div>
+            </div>
           </div>
         </div>
-        <input id="file-input" type="file" accept=".abf,.ABF" multiple class="sr-only" tabindex="-1" />
-        <input id="folder-input" type="file" webkitdirectory directory multiple class="sr-only" tabindex="-1" />
+        <input
+          id="file-input"
+          type="file"
+          accept=".abf,.ABF"
+          multiple
+          class="sr-only"
+          tabindex="-1"
+          style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;"
+        />
+        <input
+          id="folder-input"
+          type="file"
+          webkitdirectory
+          directory
+          multiple
+          class="sr-only"
+          tabindex="-1"
+          style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;"
+        />
 
         <div id="file-queue" class="file-queue hidden">
           <div class="file-queue-header">
@@ -194,6 +232,6 @@
     <img id="lightbox-img" alt="Full-size Kdecay 5x3 fit summary" />
   </div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>

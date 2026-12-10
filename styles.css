@@ -284,6 +284,59 @@ body {
   flex-wrap: wrap;
 }
 
+.upload-menu-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.btn-chevron {
+  transition: transform var(--transition-fast);
+  opacity: 0.72;
+}
+
+#upload-menu-btn[aria-expanded="true"] .btn-chevron {
+  transform: rotate(180deg);
+}
+
+.upload-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 196px;
+  padding: 5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 30;
+  text-align: left;
+}
+
+.upload-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.upload-menu-item:hover,
+.upload-menu-item:focus-visible {
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+  outline: none;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;

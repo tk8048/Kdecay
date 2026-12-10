@@ -16,8 +16,9 @@
   const dropzoneEl = document.getElementById("dropzone");
   const fileInputEl = document.getElementById("file-input");
   const folderInputEl = document.getElementById("folder-input");
-  const browseFilesBtn = document.getElementById("browse-files-btn");
-  const browseFolderBtn = document.getElementById("browse-folder-btn");
+  const uploadMenuWrapEl = document.getElementById("upload-menu-wrap");
+  const uploadMenuBtn = document.getElementById("upload-menu-btn");
+  const uploadMenuEl = document.getElementById("upload-menu");
 
   const fileQueueEl = document.getElementById("file-queue");
   const fileCountLabelEl = document.getElementById("file-count-label");
@@ -500,7 +501,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js");
+    worker = new Worker("./worker.js?v=3");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;
@@ -795,32 +796,74 @@
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => e.preventDefault());
 
+  function setUploadMenuOpen(open) {
+    uploadMenuEl.classList.toggle("hidden", !open);
+    uploadMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  function toggleUploadMenu() {
+    const isOpen = !uploadMenuEl.classList.contains("hidden");
+    setUploadMenuOpen(!isOpen);
+  }
+
   // Event wiring
-  browseFilesBtn.addEventListener("click", (e) => {
+  uploadMenuBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    fileInputEl.click();
+    toggleUploadMenu();
   });
 
-  browseFolderBtn.addEventListener("click", (e) => {
+  uploadMenuEl.addEventListener("click", (e) => {
     e.stopPropagation();
-    folderInputEl.click();
+    if (e.target && e.target.closest(".upload-menu-item")) {
+      setTimeout(() => setUploadMenuOpen(false), 120);
+    }
+  });
+
+  uploadMenuEl.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setUploadMenuOpen(false);
+      uploadMenuBtn.focus();
+      return;
+    }
+    if ((e.key === "Enter" || e.key === " ") && e.target && e.target.classList.contains("upload-menu-item")) {
+      e.preventDefault();
+      e.stopPropagation();
+      const targetId = e.target.getAttribute("for");
+      const input = targetId ? document.getElementById(targetId) : null;
+      setUploadMenuOpen(false);
+      if (input) input.click();
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!uploadMenuWrapEl.contains(e.target)) {
+      setUploadMenuOpen(false);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !uploadMenuEl.classList.contains("hidden")) {
+      setUploadMenuOpen(false);
+    }
   });
 
   dropzoneEl.addEventListener("click", (e) => {
-    if (e.target && e.target.closest("button, input")) return;
-    fileInputEl.click();
+    if (e.target && e.target.closest("#upload-menu-wrap, button, label, input")) return;
+    toggleUploadMenu();
   });
 
   dropzoneEl.addEventListener("keydown", (e) => {
-    if (e.target && e.target.closest("button, input")) return;
+    if (e.target && e.target.closest("#upload-menu-wrap, button, label, input")) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      fileInputEl.click();
+      toggleUploadMenu();
     }
   });
 
   dropzoneEl.addEventListener("dragover", (e) => {
     e.preventDefault();
+    setUploadMenuOpen(false);
     dropzoneEl.classList.add("is-dragover");
   });
 
@@ -833,6 +876,7 @@
   dropzoneEl.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropzoneEl.classList.remove("is-dragover");
+    setUploadMenuOpen(false);
     try {
       const { files, hasDirectory } = await extractDroppedFiles(e.dataTransfer);
       addFiles(files, { fromFolder: hasDirectory });
@@ -842,11 +886,13 @@
   });
 
   fileInputEl.addEventListener("change", () => {
+    setUploadMenuOpen(false);
     addFiles(fileInputEl.files);
     fileInputEl.value = "";
   });
 
   folderInputEl.addEventListener("change", () => {
+    setUploadMenuOpen(false);
     addFiles(folderInputEl.files, { fromFolder: true });
     folderInputEl.value = "";
   });
