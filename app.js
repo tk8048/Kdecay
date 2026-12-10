@@ -127,8 +127,17 @@
     }
   }
 
-  function getFileDisplayPath(file) {
-    return file._relativePath || file.webkitRelativePath || file.name;
+  function getFilePath(file) {
+    return file._relativePath || file.webkitRelativePath || file.name || "";
+  }
+
+  function isValidAbfFile(file) {
+    const name = file.name || "";
+    const relPath = getFilePath(file);
+    if (!name.toLowerCase().endsWith(".abf")) return false;
+    if (name.startsWith("._")) return false;
+    if (relPath.split("/").includes("__MACOSX")) return false;
+    return true;
   }
 
   function renderFileQueue() {
@@ -151,7 +160,7 @@
       const info = document.createElement("div");
       info.className = "file-item-info";
 
-      const displayPath = getFileDisplayPath(file);
+      const displayPath = getFilePath(file);
       const nameEl = document.createElement("span");
       nameEl.className = "file-item-name";
       nameEl.textContent = displayPath;
@@ -184,35 +193,32 @@
     updateRunControls();
   }
 
-  function addFiles(fileList) {
+  function addFiles(fileList, { fromFolder = false } = {}) {
     clearGlobalError();
     const incoming = Array.from(fileList || []);
-    const abfFiles = incoming.filter((f) => {
-      const name = f.name || "";
-      return name.toLowerCase().endsWith(".abf") && !name.startsWith("._");
-    });
+    const abfFiles = incoming.filter(isValidAbfFile);
 
-    if (incoming.length > 0 && abfFiles.length === 0) {
+    if ((incoming.length > 0 || fromFolder) && abfFiles.length === 0) {
       showGlobalError(
         "No .abf files found",
-        "Please select Clampfit .abf recordings or a folder containing .abf files."
+        fromFolder
+          ? "The selected folder did not contain any Clampfit .abf files."
+          : "Please select Clampfit .abf recordings (files ending in .abf)."
       );
       return;
     }
 
-    // Avoid exact duplicates by path + size + lastModified
-    const seen = new Set(selectedFiles.map((f) => `${getFileDisplayPath(f)}|${f.size}|${f.lastModified}`));
+    // Avoid exact duplicates by relative path + size + lastModified
+    const seen = new Set(selectedFiles.map((f) => `${getFilePath(f)}|${f.size}|${f.lastModified}`));
     for (const f of abfFiles) {
-      const key = `${getFileDisplayPath(f)}|${f.size}|${f.lastModified}`;
+      const key = `${getFilePath(f)}|${f.size}|${f.lastModified}`;
       if (!seen.has(key)) {
         seen.add(key);
         selectedFiles.push(f);
       }
     }
 
-    selectedFiles.sort((a, b) =>
-      getFileDisplayPath(a).localeCompare(getFileDisplayPath(b), undefined, { numeric: true })
-    );
+    selectedFiles.sort((a, b) => getFilePath(a).localeCompare(getFilePath(b), undefined, { numeric: true }));
     renderFileQueue();
   }
 
@@ -652,7 +658,7 @@
       const transfers = [];
       for (const file of selectedFiles) {
         const buffer = await file.arrayBuffer();
-        payloadFiles.push({ name: file.name, buffer });
+        payloadFiles.push({ name: getFilePath(file), buffer });
         transfers.push(buffer);
       }
 
@@ -689,29 +695,31 @@
           (batch) => {
             if (!batch || batch.length === 0) {
               resolve(entries);
-            } else {
-              entries.push(...batch);
-              readBatch();
+              return;
             }
+            entries.push(...batch);
+            readBatch();
           },
-          (err) => reject(err)
+          reject
         );
       }
       readBatch();
     });
   }
 
-  async function collectFilesFromEntry(entry, prefix = "") {
+  async function collectFilesFromEntry(entry) {
     if (!entry) return [];
     if (entry.isFile) {
       return new Promise((resolve) => {
         entry.file(
           (file) => {
-            const relPath = prefix ? `${prefix}/${file.name}` : file.name;
-            try {
-              file._relativePath = relPath;
-            } catch {
-              // Ignore if File instance is non-extensible
+            const rel = (entry.fullPath || file.name || "").replace(/^\/+/, "");
+            if (rel) {
+              try {
+                Object.defineProperty(file, "_relativePath", { value: rel, configurable: true });
+              } catch {
+                file._relativePath = rel;
+              }
             }
             resolve([file]);
           },
@@ -720,13 +728,72 @@
       });
     }
     if (entry.isDirectory) {
-      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.name === "__MACOSX") return [];
       const children = await readAllDirectoryEntries(entry.createReader());
-      const nested = await Promise.all(children.map((child) => collectFilesFromEntry(child, nextPrefix)));
+      const nested = await Promise.all(children.map((child) => collectFilesFromEntry(child)));
       return nested.flat();
     }
     return [];
   }
+
+  async function collectFilesFromHandle(handle, prefix = "") {
+    if (!handle) return [];
+    if (handle.kind === "file") {
+      const file = await handle.getFile();
+      const rel = prefix ? `${prefix}/${file.name}` : file.name;
+      try {
+        Object.defineProperty(file, "_relativePath", { value: rel, configurable: true });
+      } catch {
+        file._relativePath = rel;
+      }
+      return [file];
+    }
+    if (handle.kind === "directory") {
+      if (handle.name === "__MACOSX") return [];
+      const nextPrefix = prefix ? `${prefix}/${handle.name}` : handle.name;
+      const results = [];
+      for await (const child of handle.values()) {
+        results.push(...(await collectFilesFromHandle(child, nextPrefix)));
+      }
+      return results;
+    }
+    return [];
+  }
+
+  async function extractDroppedFiles(dataTransfer) {
+    if (!dataTransfer) return { files: [], hasDirectory: false };
+
+    // Must extract webkitGetAsEntry() / getAsFileSystemHandle() synchronously before any await,
+    // because DataTransferItemList is cleared by the browser once the drop handler yields.
+    const items = Array.from(dataTransfer.items || []).filter((item) => item.kind === "file");
+
+    const entries = items
+      .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null))
+      .filter(Boolean);
+
+    if (entries.length > 0) {
+      const hasDirectory = entries.some((entry) => entry.isDirectory);
+      const collected = (await Promise.all(entries.map((entry) => collectFilesFromEntry(entry)))).flat();
+      return { files: collected, hasDirectory };
+    }
+
+    const handlePromises = items
+      .map((item) => (typeof item.getAsFileSystemHandle === "function" ? item.getAsFileSystemHandle() : null))
+      .filter(Boolean);
+
+    if (handlePromises.length > 0) {
+      const handles = (await Promise.all(handlePromises)).filter(Boolean);
+      const hasDirectory = handles.some((h) => h.kind === "directory");
+      const collected = (await Promise.all(handles.map((h) => collectFilesFromHandle(h)))).flat();
+      return { files: collected, hasDirectory };
+    }
+
+    return { files: Array.from(dataTransfer.files || []), hasDirectory: false };
+  }
+
+  // Prevent browser from opening dropped files/folders if dropped slightly outside dropzone
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => e.preventDefault());
 
   // Event wiring
   browseFilesBtn.addEventListener("click", (e) => {
@@ -740,11 +807,12 @@
   });
 
   dropzoneEl.addEventListener("click", (e) => {
-    if (e.target.closest("button, input")) return;
+    if (e.target && e.target.closest("button, input")) return;
     fileInputEl.click();
   });
+
   dropzoneEl.addEventListener("keydown", (e) => {
-    if (e.target !== dropzoneEl) return;
+    if (e.target && e.target.closest("button, input")) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       fileInputEl.click();
@@ -757,41 +825,19 @@
   });
 
   dropzoneEl.addEventListener("dragleave", (e) => {
-    if (e.currentTarget.contains(e.relatedTarget)) return;
-    dropzoneEl.classList.remove("is-dragover");
+    if (!dropzoneEl.contains(e.relatedTarget)) {
+      dropzoneEl.classList.remove("is-dragover");
+    }
   });
 
   dropzoneEl.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropzoneEl.classList.remove("is-dragover");
-    if (!e.dataTransfer) return;
-
-    // Collect FileSystemEntry handles synchronously before DataTransfer is cleared.
-    const items = Array.from(e.dataTransfer.items || []);
-    const entries = items
-      .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null))
-      .filter(Boolean);
-
-    if (entries.length > 0) {
-      try {
-        const nested = await Promise.all(entries.map((entry) => collectFilesFromEntry(entry)));
-        const extracted = nested.flat();
-        if (extracted.length === 0) {
-          showGlobalError(
-            "No .abf files found",
-            "The dropped folder did not contain any Clampfit .abf recordings."
-          );
-          return;
-        }
-        addFiles(extracted);
-      } catch (err) {
-        showGlobalError("Could not read dropped folder", err.message || String(err));
-      }
-      return;
-    }
-
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      addFiles(e.dataTransfer.files);
+    try {
+      const { files, hasDirectory } = await extractDroppedFiles(e.dataTransfer);
+      addFiles(files, { fromFolder: hasDirectory });
+    } catch (err) {
+      showGlobalError("Could not read dropped folder", err && err.message ? err.message : String(err));
     }
   });
 
@@ -801,7 +847,7 @@
   });
 
   folderInputEl.addEventListener("change", () => {
-    addFiles(folderInputEl.files);
+    addFiles(folderInputEl.files, { fromFolder: true });
     folderInputEl.value = "";
   });
 
