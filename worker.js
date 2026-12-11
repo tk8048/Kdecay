@@ -25,7 +25,7 @@ async function initEngine() {
     micropip.destroy();
 
     postStatus("loading", "Loading Kdecay.py…");
-    importScripts("./kdecay_source.js?v=4");
+    importScripts("./kdecay_source.js?v=5");
     if (typeof self.KDECAY_SOURCE !== "string" || !self.KDECAY_SOURCE) {
       throw new Error("Could not load bundled Kdecay.py source");
     }
@@ -59,7 +59,7 @@ def reset_workspace():
         d.mkdir(parents=True, exist_ok=True)
     gc.collect()
 
-def process_single_file(safe_filename, display_name, channel, voltage_channel, t_start, v_min, v_max, progress_cb):
+def process_single_file(safe_filename, display_name, channel, voltage_channel, t_start, v_min, v_max, invert_currents, progress_cb):
     in_path = IN_DIR / safe_filename
     try:
         def _on_trace(done_count, total_count, voltage_mv):
@@ -72,6 +72,7 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
             t_start_ms=float(t_start),
             v_min=int(v_min),
             v_max=int(v_max),
+            invert_currents=bool(invert_currents),
             on_trace_done=_on_trace,
         )
 
@@ -220,6 +221,7 @@ async function runBatch(files, options) {
           options.tStart,
           options.vMin,
           options.vMax,
+          Boolean(options.invertCurrents),
           progressCb
         );
 

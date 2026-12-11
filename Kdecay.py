@@ -415,6 +415,7 @@ def analyze_recording(
     end_margin_ms: float = 1.0,
     v_min: int = -20,
     v_max: int = 100,
+    invert_currents: bool = False,
     on_trace_done: Callable[[int, int, int], None] | None = None,
 ) -> RecordingFitResult:
     """Load an ABF recording, select -20 mV to +100 mV sweeps, and fit from t_start_ms."""
@@ -422,6 +423,8 @@ def analyze_recording(
     t_raw, Y, voltages, matched_channel, units = load_abf_recording(
         path, channel_name=channel_name, voltage_channel=voltage_channel
     )
+    if invert_currents:
+        Y = -Y
 
     t_off = detect_pulse_offset(t_raw, Y)
     t_end = t_off - end_margin_ms
@@ -771,6 +774,11 @@ def main() -> None:
         default=100,
         help="Maximum voltage step to include in mV (default: 100)",
     )
+    parser.add_argument(
+        "--invert-currents",
+        action="store_true",
+        help="Negate current traces (multiply by -1) before fitting",
+    )
     args = parser.parse_args()
 
     abf_files = _resolve_abf_files(args.files, recursive=args.recursive)
@@ -798,6 +806,7 @@ def main() -> None:
             t_start_ms=args.t_start,
             v_min=args.v_min,
             v_max=args.v_max,
+            invert_currents=args.invert_currents,
             on_trace_done=_on_trace,
         )
         progress.update(completed_before + 0.96, completed_before, f"{f.name} (saving)")
