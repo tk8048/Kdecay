@@ -25,7 +25,7 @@ async function initEngine() {
     micropip.destroy();
 
     postStatus("loading", "Loading Kdecay.py…");
-    importScripts("./kdecay_source.js?v=5");
+    importScripts("./kdecay_source.js?v=6");
     if (typeof self.KDECAY_SOURCE !== "string" || !self.KDECAY_SOURCE) {
       throw new Error("Could not load bundled Kdecay.py source");
     }
@@ -59,11 +59,11 @@ def reset_workspace():
         d.mkdir(parents=True, exist_ok=True)
     gc.collect()
 
-def process_single_file(safe_filename, display_name, channel, voltage_channel, t_start, v_min, v_max, invert_currents, progress_cb):
+def process_single_file(safe_filename, display_name, channel, voltage_channel, t_start, v_min, v_max, invert_currents, currents_only, progress_cb):
     in_path = IN_DIR / safe_filename
     try:
-        def _on_trace(done_count, total_count, voltage_mv):
-            progress_cb(int(done_count), int(total_count), int(voltage_mv))
+        def _on_trace(done_count, total_count, label_val):
+            progress_cb(int(done_count), int(total_count), int(label_val))
 
         res = Kdecay.analyze_recording(
             in_path,
@@ -73,6 +73,7 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
             v_min=int(v_min),
             v_max=int(v_max),
             invert_currents=bool(invert_currents),
+            currents_only=bool(currents_only),
             on_trace_done=_on_trace,
         )
 
@@ -87,7 +88,10 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
         columns = list(df.columns)
         rows = []
         for _, row in df.iterrows():
-            rows.append([int(row[c]) if c == "voltage" else float(row[c]) for c in columns])
+            rows.append([
+                str(row[c]) if c == "sweep" else (int(row[c]) if c == "voltage" else float(row[c]))
+                for c in columns
+            ])
 
         mean_r2 = float(np.mean([tr.r_squared for tr in res.traces])) if res.traces else 0.0
         meta = {
@@ -98,8 +102,9 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
             "tStartMs": float(res.t_start_ms),
             "tEndMs": float(res.t_end_ms),
             "sweepCount": len(res.traces),
-            "vLo": int(res.traces[0].voltage_mv),
-            "vHi": int(res.traces[-1].voltage_mv),
+            "currentsOnly": bool(res.currents_only),
+            "vLo": None if res.currents_only else int(res.traces[0].voltage_mv),
+            "vHi": None if res.currents_only else int(res.traces[-1].voltage_mv),
             "meanR2": mean_r2,
             "columns": columns,
             "rows": rows,
@@ -199,15 +204,19 @@ async function runBatch(files, options) {
       const uint8 = new Uint8Array(file.buffer);
       pyodide.FS.writeFile(`/tmp/kdecay_in/${safeName}`, uint8);
 
-      const progressCb = (doneCount, totalCount, voltageMv) => {
-        const vStr = voltageMv > 0 ? `+${voltageMv} mV` : `${voltageMv} mV`;
+      const progressCb = (doneCount, totalCount, labelVal) => {
+        const traceLabel = options.currentsOnly
+          ? `Sweep ${labelVal}`
+          : labelVal > 0
+            ? `+${labelVal} mV`
+            : `${labelVal} mV`;
         const frac = 0.94 * (doneCount / Math.max(totalCount, 1));
         self.postMessage({
           type: "progress",
           fileIndex: i,
           totalFiles,
           completedUnits: i + frac,
-          detail: `${file.name} · ${vStr} (${doneCount}/${totalCount} sweeps)`,
+          detail: `${file.name} · ${traceLabel} (${doneCount}/${totalCount} sweeps)`,
         });
       };
 
@@ -222,6 +231,7 @@ async function runBatch(files, options) {
           options.vMin,
           options.vMax,
           Boolean(options.invertCurrents),
+          Boolean(options.currentsOnly),
           progressCb
         );
 

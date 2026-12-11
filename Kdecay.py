@@ -30,6 +30,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 import pandas as pd
 import pyabf
@@ -58,7 +59,7 @@ class TraceFitResult:
     def tot(self) -> float:
         return self.K + self.A + self.B + self.yinf
 
-    def parameter_row(self) -> dict[str, float | int]:
+    def parameter_row(self, currents_only: bool = False) -> dict[str, float | int | str]:
         tot = self.tot
         if tot > 0.0:
             k_frac = self.K / tot
@@ -67,8 +68,9 @@ class TraceFitResult:
             y_frac = self.yinf / tot
         else:
             k_frac = a_frac = b_frac = y_frac = 0.0
+        first_col = ("sweep", f"Sweep {self.sweep_index + 1}") if currents_only else ("voltage", self.voltage_mv)
         return {
-            "voltage": self.voltage_mv,
+            first_col[0]: first_col[1],
             "K": self.K,
             "Tr": self.Tr,
             "Td": self.Td,
@@ -104,6 +106,8 @@ PARAMETER_COLUMNS = [
     "R2",
 ]
 
+SWEEP_PARAMETER_COLUMNS = ["sweep", *PARAMETER_COLUMNS[1:]]
+
 
 @dataclass
 class RecordingFitResult:
@@ -114,15 +118,23 @@ class RecordingFitResult:
     t_start_ms: float
     t_end_ms: float
     traces: list[TraceFitResult]
+    currents_only: bool = False
 
     def parameters_dataframe(self) -> pd.DataFrame:
-        return pd.DataFrame([tr.parameter_row() for tr in self.traces], columns=PARAMETER_COLUMNS)
+        cols = SWEEP_PARAMETER_COLUMNS if self.currents_only else PARAMETER_COLUMNS
+        return pd.DataFrame(
+            [tr.parameter_row(currents_only=self.currents_only) for tr in self.traces],
+            columns=cols,
+        )
 
     def traces_dataframe(self) -> pd.DataFrame:
         max_len = max((len(tr.t_ms) for tr in self.traces), default=0)
         data: dict[str, np.ndarray] = {}
         for tr in self.traces:
-            v_tag = f"{tr.voltage_mv:+d} mV" if tr.voltage_mv > 0 else f"{tr.voltage_mv:d} mV"
+            if self.currents_only:
+                tag = f"Sweep {tr.sweep_index + 1}"
+            else:
+                tag = f"{tr.voltage_mv:+d} mV" if tr.voltage_mv > 0 else f"{tr.voltage_mv:d} mV"
             pad = max_len - len(tr.t_ms)
             if pad > 0:
                 nan_pad = np.full(pad, np.nan, dtype=float)
@@ -131,9 +143,9 @@ class RecordingFitResult:
                 f_col = np.concatenate([tr.y_fit, nan_pad])
             else:
                 t_col, y_col, f_col = tr.t_ms, tr.y_actual, tr.y_fit
-            data[f"Time (ms) [{v_tag}]"] = t_col
-            data[f"Actual Data [{v_tag}]"] = y_col
-            data[f"Fitted Curve [{v_tag}]"] = f_col
+            data[f"Time (ms) [{tag}]"] = t_col
+            data[f"Actual Data [{tag}]"] = y_col
+            data[f"Fitted Curve [{tag}]"] = f_col
         return pd.DataFrame(data)
 
 
@@ -185,11 +197,18 @@ def load_abf_recording(
     abf_path: str | Path,
     channel_name: str = "IN 0C",
     voltage_channel: str = "IN 1",
+    currents_only: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, list[int], str, str]:
     """Load time (ms), all sweeps on channel_name, and per-sweep voltages (mV)."""
     path = Path(abf_path)
     abf = pyabf.ABF(str(path))
-    ch_idx = find_abf_channel(abf, channel_name)
+    try:
+        ch_idx = find_abf_channel(abf, channel_name)
+    except ValueError:
+        if currents_only and abf.channelCount == 1:
+            ch_idx = 0
+        else:
+            raise
     matched_channel = str(abf.adcNames[ch_idx]).strip()
     units = str(abf.adcUnits[ch_idx]).strip() if ch_idx < len(abf.adcUnits) else "pA"
     if not units:
@@ -207,7 +226,10 @@ def load_abf_recording(
         raise ValueError(f"No sweeps found in ABF file {path}")
 
     Y = np.column_stack(sweeps)
-    voltages = _extract_sweep_voltages(abf, t_ms, voltage_channel=voltage_channel)
+    if currents_only:
+        voltages = [s + 1 for s in range(abf.sweepCount)]
+    else:
+        voltages = _extract_sweep_voltages(abf, t_ms, voltage_channel=voltage_channel)
     return t_ms, Y, voltages, matched_channel, units
 
 
@@ -416,12 +438,16 @@ def analyze_recording(
     v_min: int = -20,
     v_max: int = 100,
     invert_currents: bool = False,
+    currents_only: bool = False,
     on_trace_done: Callable[[int, int, int], None] | None = None,
 ) -> RecordingFitResult:
-    """Load an ABF recording, select -20 mV to +100 mV sweeps, and fit from t_start_ms."""
+    """Load an ABF recording, select sweeps, and fit from t_start_ms."""
     path = Path(abf_path)
     t_raw, Y, voltages, matched_channel, units = load_abf_recording(
-        path, channel_name=channel_name, voltage_channel=voltage_channel
+        path,
+        channel_name=channel_name,
+        voltage_channel=voltage_channel,
+        currents_only=currents_only,
     )
     if invert_currents:
         Y = -Y
@@ -436,29 +462,44 @@ def analyze_recording(
         )
     t_fit = t_raw[mask] - t_start_ms
 
-    selected = sorted(
-        [(s, v) for s, v in enumerate(voltages) if v_min <= v <= v_max],
-        key=lambda sv: sv[1],
-    )
-    if not selected:
-        raise ValueError(
-            f"No sweeps found in voltage range [{v_min}, {v_max}] mV for {path.name}. "
-            f"Detected voltages: {voltages}"
+    if currents_only:
+        total_traces = Y.shape[1]
+        ordered_traces: list[TraceFitResult] = []
+        warm: np.ndarray | None = None
+        for s in range(total_traces):
+            sweep_num = s + 1
+            tr_res, x_opt = fit_trace(
+                t_fit, Y[mask, s], voltage_mv=sweep_num, sweep_index=s, warm_start=warm
+            )
+            warm = x_opt
+            ordered_traces.append(tr_res)
+            if on_trace_done is not None:
+                on_trace_done(sweep_num, total_traces, sweep_num)
+    else:
+        selected = sorted(
+            [(s, v) for s, v in enumerate(voltages) if v_min <= v <= v_max],
+            key=lambda sv: sv[1],
         )
+        if not selected:
+            raise ValueError(
+                f"No sweeps found in voltage range [{v_min}, {v_max}] mV for {path.name}. "
+                f"Detected voltages: {voltages}"
+            )
 
-    # Fit from highest voltage (+100 mV, highest SNR) down to -20 mV so warm-starts
-    # propagate cleanly from high-SNR traces to smaller low-voltage traces.
-    fitted_by_v: dict[int, TraceFitResult] = {}
-    warm: np.ndarray | None = None
-    total_traces = len(selected)
-    for done_idx, (s, v) in enumerate(reversed(selected), start=1):
-        tr_res, x_opt = fit_trace(t_fit, Y[mask, s], voltage_mv=v, sweep_index=s, warm_start=warm)
-        warm = x_opt
-        fitted_by_v[v] = tr_res
-        if on_trace_done is not None:
-            on_trace_done(done_idx, total_traces, v)
+        # Fit from highest voltage (+100 mV, highest SNR) down to -20 mV so warm-starts
+        # propagate cleanly from high-SNR traces to smaller low-voltage traces.
+        fitted_by_v: dict[int, TraceFitResult] = {}
+        warm = None
+        total_traces = len(selected)
+        for done_idx, (s, v) in enumerate(reversed(selected), start=1):
+            tr_res, x_opt = fit_trace(t_fit, Y[mask, s], voltage_mv=v, sweep_index=s, warm_start=warm)
+            warm = x_opt
+            fitted_by_v[v] = tr_res
+            if on_trace_done is not None:
+                on_trace_done(done_idx, total_traces, v)
 
-    ordered_traces = [fitted_by_v[v] for _, v in selected]
+        ordered_traces = [fitted_by_v[v] for _, v in selected]
+
     return RecordingFitResult(
         name=path.name,
         stem=path.stem,
@@ -467,6 +508,7 @@ def analyze_recording(
         t_start_ms=t_start_ms,
         t_end_ms=t_end,
         traces=ordered_traces,
+        currents_only=currents_only,
     )
 
 
@@ -501,9 +543,14 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
     ax0.grid(alpha=0.25)
     ax0.legend(frameon=True, fontsize=8.5)
 
-    # Panels 2..15: Each parameter / fraction / R2 vs. voltage
+    # Panels 2..15: Each parameter / fraction / R2 vs. voltage (or sweep index)
     df = result.parameters_dataframe()
-    voltages = df["voltage"].to_numpy(dtype=float)
+    if result.currents_only:
+        x_vals = np.array([tr.sweep_index + 1 for tr in result.traces], dtype=float)
+        x_label = "Sweep"
+    else:
+        x_vals = df["voltage"].to_numpy(dtype=float)
+        x_label = "Voltage (mV)"
 
     param_specs = [
         ("K", "K", f"K ({result.units})", "#1d4ed8", False),
@@ -524,11 +571,13 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
 
     for ax, (col, title, ylabel, color, is_fraction) in zip(flat_axes[1:], param_specs):
         vals = df[col].to_numpy(dtype=float)
-        ax.plot(voltages, vals, marker="o", ms=4.5, lw=1.4, color=color)
+        ax.plot(x_vals, vals, marker="o", ms=4.5, lw=1.4, color=color)
         ax.set_title(title, fontsize=11, fontweight="bold")
-        ax.set_xlabel("Voltage (mV)")
+        ax.set_xlabel(x_label)
         ax.set_ylabel(ylabel)
         ax.grid(alpha=0.25)
+        if result.currents_only:
+            ax.xaxis.set_major_locator(MaxNLocator(integer=True))
         if is_fraction:
             ax.set_ylim(-0.04, 1.04)
         elif col == "R2":
@@ -536,10 +585,15 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
             pad = max(0.005, (1.0 - y_min) * 0.12)
             ax.set_ylim(max(0.0, y_min - pad), 1.0 + min(pad * 0.4, 0.005))
 
-    v_lo = result.traces[0].voltage_mv
-    v_hi = result.traces[-1].voltage_mv
+    if result.currents_only:
+        n_sweeps = len(result.traces)
+        range_label = "Sweep 1" if n_sweeps == 1 else f"Sweep 1 to Sweep {n_sweeps}"
+    else:
+        v_lo = result.traces[0].voltage_mv
+        v_hi = result.traces[-1].voltage_mv
+        range_label = f"{v_lo:+d} mV to {v_hi:+d} mV"
     fig.suptitle(
-        f"{result.name} ({v_lo:+d} mV to {v_hi:+d} mV, t = 0 at {result.t_start_ms:g} ms)",
+        f"{result.name} ({range_label}, t = 0 at {result.t_start_ms:g} ms)",
         fontsize=14,
         fontweight="bold",
         y=0.995,
@@ -568,16 +622,28 @@ def save_recording_outputs(result: RecordingFitResult, outdir: str | Path) -> tu
     return params_csv, traces_csv, plot_png
 
 
+def _sweep_sort_key(val: object) -> int:
+    text = str(val).strip()
+    if text.lower().startswith("sweep"):
+        text = text[5:].strip()
+    try:
+        return int(text)
+    except ValueError:
+        return 0
+
+
 def combine_parameter_dataframes(
     named_dfs: list[tuple[str, pd.DataFrame]],
 ) -> pd.DataFrame:
-    """Combine per-recording parameter tables grouped by ascending voltage.
+    """Combine per-recording parameter tables grouped by ascending voltage or sweep.
 
     Columns match ``_parameters.csv`` with an extra leading ``file name`` column.
-    Rows list all cells at the lowest voltage (e.g. -20 mV), immediately followed
-    by all cells at the next voltage (-10 mV), and so on with no blank rows.
+    Rows list all cells at the lowest voltage (or Sweep 1), immediately followed
+    by all cells at the next voltage (or Sweep 2), and so on with no blank rows.
     """
-    cols = ["file name", *PARAMETER_COLUMNS]
+    is_sweep_mode = any("sweep" in df.columns for _, df in named_dfs if not df.empty)
+    base_cols = SWEEP_PARAMETER_COLUMNS if is_sweep_mode else PARAMETER_COLUMNS
+    cols = ["file name", *base_cols]
     if not named_dfs:
         return pd.DataFrame(columns=cols)
 
@@ -588,13 +654,17 @@ def combine_parameter_dataframes(
         tagged = df.copy()
         tagged.insert(0, "file name", file_name)
         tagged["_file_order"] = file_idx
+        if is_sweep_mode:
+            tagged["_group_order"] = tagged["sweep"].map(_sweep_sort_key)
+        else:
+            tagged["_group_order"] = tagged["voltage"]
         frames.append(tagged)
 
     if not frames:
         return pd.DataFrame(columns=cols)
 
     combined = pd.concat(frames, ignore_index=True)
-    combined = combined.sort_values(by=["voltage", "_file_order"], kind="mergesort")
+    combined = combined.sort_values(by=["_group_order", "_file_order"], kind="mergesort")
     return combined[cols].reset_index(drop=True)
 
 
@@ -779,6 +849,11 @@ def main() -> None:
         action="store_true",
         help="Negate current traces (multiply by -1) before fitting",
     )
+    parser.add_argument(
+        "--currents-only",
+        action="store_true",
+        help="Fit all sweeps without a voltage channel, labeled as Sweep 1, Sweep 2, etc.",
+    )
     args = parser.parse_args()
 
     abf_files = _resolve_abf_files(args.files, recursive=args.recursive)
@@ -793,11 +868,14 @@ def main() -> None:
         completed_before = idx - 1
         progress.update(float(completed_before), completed_before, f"{f.name} (loading)")
 
-        def _on_trace(done_count: int, total_count: int, voltage_mv: int, _base=completed_before, _name=f.name) -> None:
-            v_str = f"{voltage_mv:+d} mV" if voltage_mv > 0 else f"{voltage_mv:d} mV"
+        def _on_trace(done_count: int, total_count: int, label_val: int, _base=completed_before, _name=f.name) -> None:
+            if args.currents_only:
+                label_str = f"Sweep {label_val}"
+            else:
+                label_str = f"{label_val:+d} mV" if label_val > 0 else f"{label_val:d} mV"
             # Reserve final 5% of each file's progress slot for saving CSVs and PNG
             frac_file = 0.95 * (done_count / max(total_count, 1))
-            progress.update(_base + frac_file, _base, f"{_name} ({v_str})")
+            progress.update(_base + frac_file, _base, f"{_name} ({label_str})")
 
         res = analyze_recording(
             f,
@@ -807,6 +885,7 @@ def main() -> None:
             v_min=args.v_min,
             v_max=args.v_max,
             invert_currents=args.invert_currents,
+            currents_only=args.currents_only,
             on_trace_done=_on_trace,
         )
         progress.update(completed_before + 0.96, completed_before, f"{f.name} (saving)")

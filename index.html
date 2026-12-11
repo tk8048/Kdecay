@@ -19,7 +19,7 @@
     type="image/svg+xml"
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23172026'/%3E%3Cpath d='M4 23h3.5c1.3 0 1.8-15 3.3-15 1.5 0 2.3 6 5.2 9s6.8 4.2 12 4.6' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
   />
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
 </head>
 <body>
   <header class="site-header">
@@ -136,19 +136,23 @@
               <label for="opt-channel">Current Channel</label>
               <input id="opt-channel" type="text" value="IN 0C" spellcheck="false" />
             </div>
-            <div class="field">
+            <div class="field" id="field-voltage-channel">
               <label for="opt-voltage-channel">Voltage Channel</label>
               <input id="opt-voltage-channel" type="text" value="IN 1" spellcheck="false" />
+              <label class="field-checkbox" for="opt-currents-only">
+                <input id="opt-currents-only" type="checkbox" />
+                <span>Currents Only</span>
+              </label>
             </div>
             <div class="field">
               <label for="opt-t-start">Stimulus Onset t₀ (ms)</label>
               <input id="opt-t-start" type="number" step="0.5" value="12.0" />
             </div>
-            <div class="field">
+            <div class="field" id="field-v-min">
               <label for="opt-v-min">Min Voltage (mV)</label>
               <input id="opt-v-min" type="number" step="10" value="-20" />
             </div>
-            <div class="field">
+            <div class="field" id="field-v-max">
               <label for="opt-v-max">Max Voltage (mV)</label>
               <input id="opt-v-max" type="number" step="10" value="100" />
             </div>
@@ -247,6 +251,6 @@
     <img id="lightbox-img" alt="Full-size Kdecay 5x3 fit summary" />
   </div>
 
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>
