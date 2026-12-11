@@ -51,6 +51,7 @@ python3 Kdecay.py cell1.abf cell2.abf --outdir custom_results
 | `--v-min` | `-20` | Minimum voltage step to fit (mV) |
 | `--v-max` | `100` | Maximum voltage step to fit (mV) |
 | `--invert-currents` | `False` | Multiply current traces by `-1` before fitting |
+| `--currents-only` | `False` | Fit all sweeps without a voltage channel, labeled as `Sweep 1`, `Sweep 2`, etc. |
 
 ### Outputs
 For each `.abf` file processed (e.g., `recording.abf`), three files are written inside `<data_folder>/results/`:

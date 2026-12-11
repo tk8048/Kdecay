@@ -27,9 +27,13 @@
 
   const optChannelEl = document.getElementById("opt-channel");
   const optVoltageChannelEl = document.getElementById("opt-voltage-channel");
+  const optCurrentsOnlyEl = document.getElementById("opt-currents-only");
   const optTStartEl = document.getElementById("opt-t-start");
   const optVMinEl = document.getElementById("opt-v-min");
   const optVMaxEl = document.getElementById("opt-v-max");
+  const fieldVoltageChannelEl = document.getElementById("field-voltage-channel");
+  const fieldVMinEl = document.getElementById("field-v-min");
+  const fieldVMaxEl = document.getElementById("field-v-max");
   const optInvertCurrentsEl = document.getElementById("opt-invert-currents");
   const optionsSummaryHintEl = document.getElementById("options-summary-hint");
   const resetOptionsBtn = document.getElementById("reset-options-btn");
@@ -103,10 +107,28 @@
     globalErrorEl.innerHTML = "";
   }
 
+  function syncCurrentsOnlyState() {
+    const currentsOnly = Boolean(optCurrentsOnlyEl.checked);
+    const voltageDisabled = currentsOnly || isRunning;
+
+    optVoltageChannelEl.disabled = voltageDisabled;
+    optVMinEl.disabled = voltageDisabled;
+    optVMaxEl.disabled = voltageDisabled;
+    optCurrentsOnlyEl.disabled = isRunning;
+
+    fieldVoltageChannelEl.classList.toggle("is-disabled", currentsOnly);
+    fieldVMinEl.classList.toggle("is-disabled", currentsOnly);
+    fieldVMaxEl.classList.toggle("is-disabled", currentsOnly);
+  }
+
   function updateOptionsHint() {
     const ch = optChannelEl.value.trim() || DEFAULTS.channel;
-    const vch = optVoltageChannelEl.value.trim() || DEFAULTS.voltageChannel;
     const t0 = optTStartEl.value || DEFAULTS.tStart;
+    if (optCurrentsOnlyEl.checked) {
+      optionsSummaryHintEl.textContent = `${ch} · Currents Only · t₀ = ${t0} ms`;
+      return;
+    }
+    const vch = optVoltageChannelEl.value.trim() || DEFAULTS.voltageChannel;
     const vMin = Number(optVMinEl.value);
     const vMax = Number(optVMaxEl.value);
     const fmtV = (v) => (v > 0 ? `+${v}` : v < 0 ? `−${Math.abs(v)}` : "0");
@@ -119,6 +141,7 @@
     cancelBtn.classList.toggle("hidden", !isRunning);
     clearFilesBtn.disabled = isRunning;
     optInvertCurrentsEl.disabled = isRunning;
+    syncCurrentsOnlyState();
 
     if (isRunning) {
       runBarNoteEl.textContent = "Fitting recordings…";
@@ -253,6 +276,9 @@
   }
 
   function formatParamValue(col, val) {
+    if (col === "sweep") {
+      return String(val);
+    }
     if (col === "voltage") {
       return val > 0 ? `+${val} mV` : `${val} mV`;
     }
@@ -367,10 +393,17 @@
     h3.textContent = meta.displayName;
     const sub = document.createElement("div");
     sub.className = "recording-meta-sub";
-    const vLoStr = meta.vLo > 0 ? `+${meta.vLo}` : `${meta.vLo}`;
-    const vHiStr = meta.vHi > 0 ? `+${meta.vHi}` : `${meta.vHi}`;
+    const sweepUnit = meta.sweepCount === 1 ? "sweep" : "sweeps";
+    let rangeSummary;
+    if (meta.currentsOnly) {
+      rangeSummary = meta.sweepCount === 1 ? "Sweep 1" : `Sweep 1 to Sweep ${meta.sweepCount}`;
+    } else {
+      const vLoStr = meta.vLo > 0 ? `+${meta.vLo}` : `${meta.vLo}`;
+      const vHiStr = meta.vHi > 0 ? `+${meta.vHi}` : `${meta.vHi}`;
+      rangeSummary = `${vLoStr} to ${vHiStr} mV`;
+    }
     sub.textContent =
-      `${meta.channelName} (${meta.units}) · ${meta.sweepCount} sweeps (${vLoStr} to ${vHiStr} mV) · ` +
+      `${meta.channelName} (${meta.units}) · ${meta.sweepCount} ${sweepUnit} (${rangeSummary}) · ` +
       `window ${meta.tStartMs.toFixed(1)}–${meta.tEndMs.toFixed(1)} ms · mean R² = ${meta.meanR2.toFixed(4)}`;
     metaBlock.appendChild(h3);
     metaBlock.appendChild(sub);
@@ -509,7 +542,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js?v=5");
+    worker = new Worker("./worker.js?v=6");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;
@@ -648,9 +681,14 @@
     const channel = optChannelEl.value.trim() || DEFAULTS.channel;
     const voltageChannel = optVoltageChannelEl.value.trim() || DEFAULTS.voltageChannel;
     const invertCurrents = Boolean(optInvertCurrentsEl.checked);
+    const currentsOnly = Boolean(optCurrentsOnlyEl.checked);
 
-    if (!Number.isFinite(tStart) || !Number.isFinite(vMin) || !Number.isFinite(vMax) || vMin > vMax) {
-      showGlobalError("Invalid fitting options", "Check that t₀ is a valid number and Min Voltage ≤ Max Voltage.");
+    if (!Number.isFinite(tStart)) {
+      showGlobalError("Invalid fitting options", "Check that t₀ is a valid number.");
+      return;
+    }
+    if (!currentsOnly && (!Number.isFinite(vMin) || !Number.isFinite(vMax) || vMin > vMax)) {
+      showGlobalError("Invalid fitting options", "Check that Min Voltage ≤ Max Voltage.");
       return;
     }
 
@@ -686,7 +724,15 @@
         {
           type: "run",
           files: payloadFiles,
-          options: { channel, voltageChannel, tStart, vMin, vMax, invertCurrents },
+          options: {
+            channel,
+            voltageChannel,
+            tStart,
+            vMin: Number.isFinite(vMin) ? vMin : DEFAULTS.vMin,
+            vMax: Number.isFinite(vMax) ? vMax : DEFAULTS.vMax,
+            invertCurrents,
+            currentsOnly,
+          },
         },
         transfers
       );
@@ -926,12 +972,19 @@
     input.addEventListener("input", updateOptionsHint);
   });
 
+  optCurrentsOnlyEl.addEventListener("change", () => {
+    syncCurrentsOnlyState();
+    updateOptionsHint();
+  });
+
   resetOptionsBtn.addEventListener("click", () => {
     optChannelEl.value = DEFAULTS.channel;
     optVoltageChannelEl.value = DEFAULTS.voltageChannel;
+    optCurrentsOnlyEl.checked = false;
     optTStartEl.value = DEFAULTS.tStart.toFixed(1);
     optVMinEl.value = DEFAULTS.vMin;
     optVMaxEl.value = DEFAULTS.vMax;
+    syncCurrentsOnlyState();
     updateOptionsHint();
   });
 
@@ -960,6 +1013,7 @@
   });
 
   // Boot
+  syncCurrentsOnlyState();
   updateOptionsHint();
   spawnWorker();
 })();
