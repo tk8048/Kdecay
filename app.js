@@ -30,6 +30,7 @@
   const optTStartEl = document.getElementById("opt-t-start");
   const optVMinEl = document.getElementById("opt-v-min");
   const optVMaxEl = document.getElementById("opt-v-max");
+  const optInvertCurrentsEl = document.getElementById("opt-invert-currents");
   const optionsSummaryHintEl = document.getElementById("options-summary-hint");
   const resetOptionsBtn = document.getElementById("reset-options-btn");
 
@@ -117,6 +118,7 @@
     runBtn.disabled = !engineReady || !hasFiles || isRunning;
     cancelBtn.classList.toggle("hidden", !isRunning);
     clearFilesBtn.disabled = isRunning;
+    optInvertCurrentsEl.disabled = isRunning;
 
     if (isRunning) {
       runBarNoteEl.textContent = "Fitting recordings…";
@@ -507,7 +509,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js?v=4");
+    worker = new Worker("./worker.js?v=5");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;
@@ -645,6 +647,7 @@
     const vMax = parseInt(optVMaxEl.value, 10);
     const channel = optChannelEl.value.trim() || DEFAULTS.channel;
     const voltageChannel = optVoltageChannelEl.value.trim() || DEFAULTS.voltageChannel;
+    const invertCurrents = Boolean(optInvertCurrentsEl.checked);
 
     if (!Number.isFinite(tStart) || !Number.isFinite(vMin) || !Number.isFinite(vMax) || vMin > vMax) {
       showGlobalError("Invalid fitting options", "Check that t₀ is a valid number and Min Voltage ≤ Max Voltage.");
@@ -683,7 +686,7 @@
         {
           type: "run",
           files: payloadFiles,
-          options: { channel, voltageChannel, tStart, vMin, vMax },
+          options: { channel, voltageChannel, tStart, vMin, vMax, invertCurrents },
         },
         transfers
       );

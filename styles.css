@@ -601,7 +601,48 @@ body {
 .run-bar-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.invert-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  box-shadow: var(--shadow-sm);
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.invert-toggle:hover {
+  background: var(--bg-subtle);
+  border-color: #aeb8ab;
+}
+
+.invert-toggle input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.invert-toggle:has(input:disabled) {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.invert-toggle input[type="checkbox"]:disabled {
+  cursor: not-allowed;
 }
 
 .progress-panel {
