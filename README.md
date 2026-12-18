@@ -84,7 +84,7 @@ python3 Kdecay.py path/to/abf_folder [-r] [--outdir results]
 <details>
 <summary>Note for developers editing <code>Kdecay.py</code></summary>
 
-The web app loads `Kdecay.py` via `kdecay_source.js` so corporate proxies do not block `.py` downloads. After modifying `Kdecay.py`, regenerate `kdecay_source.js`:
+The web app loads `Kdecay.py` via `kdecay_source.js`. After modifying `Kdecay.py`, regenerate `kdecay_source.js`:
 
 ```bash
 python3 -c 'import json, pathlib; pathlib.Path("kdecay_source.js").write_text("self.KDECAY_SOURCE = " + json.dumps(pathlib.Path("Kdecay.py").read_text()) + ";\n")'
