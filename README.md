@@ -61,7 +61,7 @@ $$y(t) = \bigl(1 - e^{-t/\tau_r}\bigr)\left[\, y_\infty + K e^{-t/\tau_d} + A e^
 $$y(t) = \bigl(1 - e^{-t/\tau_r}\bigr)\left(\sum_{i=1}^{n} A_i e^{-t/\tau_{d,i}}\right) + y_\infty$$
 
 - **Adaptive order selection:** Starts at $n = 1$ decay exponential per trace and increments $n$ only while an extra component provides a meaningful improvement (BIC gain, substantive SSE reduction, $\ge 2\%$ relative amplitude, and distinct timescales $\tau_{d,i+1}/\tau_{d,i} \ge 1.5$).
-- **Parameters reported:** `Tr`, all fitted decay amplitudes `A1..An` (in current units) and ordered decay time constants `Td1..Tdn` (ms), the amplitude-weighted average `Td_weighted` $= \frac{\sum A_i \tau_{d,i}}{\sum A_i}$, `yinf`, and `R2`. Traces using fewer exponentials than the recording/batch maximum leave higher `Ak`/`Tdk` cells blank.
+- **Parameters reported:** `Tr`, all fitted decay amplitudes `A1..An` (in current units) and ordered decay time constants `Td1..Tdn` (ms), the amplitude-weighted average `Td_weighted` $= \frac{\sum A_i \tau_{d,i}}{\sum A_i}$, `yinf`, normalized amplitude fractions `A1/tot..An/tot` (where $\text{tot} = \sum A_i$), and `R2`. Traces using fewer exponentials than the recording/batch maximum leave higher `Ak`/`Tdk`/`Ak/tot` cells blank.
 
 ---
 

@@ -104,8 +104,13 @@ class ConventionalTraceFitResult:
     y_actual: np.ndarray
     y_fit: np.ndarray
 
+    @property
+    def tot(self) -> float:
+        return float(sum(self.A))
+
     def parameter_row(self, max_exp: int, currents_only: bool = False) -> dict[str, float | int | str]:
         first_col = ("sweep", f"Sweep {self.sweep_index + 1}") if currents_only else ("voltage", self.voltage_mv)
+        tot = self.tot
         row: dict[str, float | int | str] = {
             first_col[0]: first_col[1],
             "Tr": self.Tr,
@@ -116,6 +121,11 @@ class ConventionalTraceFitResult:
             row[f"Td{i + 1}"] = self.Td[i] if i < len(self.Td) else np.nan
         row["Td_weighted"] = self.Td_weighted
         row["yinf"] = self.yinf
+        for i in range(max_exp):
+            if i < len(self.A):
+                row[f"A{i + 1}/tot"] = (self.A[i] / tot) if tot > 0.0 else 0.0
+            else:
+                row[f"A{i + 1}/tot"] = np.nan
         row["R2"] = self.r_squared
         return row
 
@@ -146,7 +156,8 @@ def conventional_parameter_columns(max_exp: int, currents_only: bool = False) ->
     first = "sweep" if currents_only else "voltage"
     a_cols = [f"A{i}" for i in range(1, max_exp + 1)]
     td_cols = [f"Td{i}" for i in range(1, max_exp + 1)]
-    return [first, "Tr", *a_cols, *td_cols, "Td_weighted", "yinf", "R2"]
+    a_frac_cols = [f"A{i}/tot" for i in range(1, max_exp + 1)]
+    return [first, "Tr", *a_cols, *td_cols, "Td_weighted", "yinf", *a_frac_cols, "R2"]
 
 
 @dataclass
@@ -869,8 +880,10 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
         param_specs.extend([
             ("Td_weighted", "Td_weighted", "Td_weighted (ms)", "#0369a1", False),
             ("yinf", "yinf", f"yinf ({result.units})", "#1d4ed8", False),
-            ("R2", "R2", "R²", "#7c3aed", False),
         ])
+        for i in range(1, m + 1):
+            param_specs.append((f"A{i}/tot", f"A{i}/tot", f"A{i} / tot", "#0f766e", True))
+        param_specs.append(("R2", "R2", "R²", "#7c3aed", False))
         ncols = 3
         nrows = math.ceil((1 + len(param_specs)) / ncols)
         fig, axes = plt.subplots(nrows, ncols, figsize=(16.0, 3.8 * nrows))
