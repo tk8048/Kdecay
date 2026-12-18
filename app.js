@@ -9,6 +9,10 @@
     vMax: 100,
   };
 
+  const LIBARCHIVE_ESM_URL = "https://cdn.jsdelivr.net/npm/libarchive-wasm@1.2.0/+esm";
+  const LIBARCHIVE_WASM_URL = "https://cdn.jsdelivr.net/npm/libarchive-wasm@1.2.0/dist/libarchive.wasm";
+  const ARCHIVE_EXT_RE = /\.(zip|rar|7z)$/i;
+
   // DOM elements
   const engineStatusEl = document.getElementById("engine-status");
   const engineStatusTextEl = document.getElementById("engine-status-text");
@@ -74,6 +78,8 @@
   let activeResultIndex = 0;
   let batchCombinedParamsUrl = null;
   let batchZipBlobUrl = null;
+  let archiveLibPromise = null;
+  let extractingArchivesCount = 0;
 
   function formatBytes(bytes) {
     if (bytes < 1024) return `${bytes} B`;
@@ -150,7 +156,8 @@
 
   function updateRunControls() {
     const hasFiles = selectedFiles.length > 0;
-    runBtn.disabled = !engineReady || !hasFiles || isRunning;
+    const isBusy = isRunning || extractingArchivesCount > 0;
+    runBtn.disabled = !engineReady || !hasFiles || isBusy;
     cancelBtn.classList.toggle("hidden", !isRunning);
     clearFilesBtn.disabled = isRunning;
     optConventionalCurrentsEl.disabled = isRunning;
@@ -173,13 +180,120 @@
     return file._relativePath || file.webkitRelativePath || file.name || "";
   }
 
+  function normalizeRelPath(path) {
+    return String(path || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  }
+
+  function isValidAbfPath(relPath) {
+    const norm = normalizeRelPath(relPath);
+    if (!norm) return false;
+    const parts = norm.split("/");
+    if (parts.includes("__MACOSX")) return false;
+    const baseName = parts[parts.length - 1];
+    if (!baseName || baseName.startsWith("._")) return false;
+    return baseName.toLowerCase().endsWith(".abf");
+  }
+
   function isValidAbfFile(file) {
     const name = file.name || "";
-    const relPath = getFilePath(file);
+    const relPath = normalizeRelPath(getFilePath(file));
     if (!name.toLowerCase().endsWith(".abf")) return false;
     if (name.startsWith("._")) return false;
     if (relPath.split("/").includes("__MACOSX")) return false;
     return true;
+  }
+
+  function isArchiveFile(file) {
+    const name = file.name || "";
+    const relPath = normalizeRelPath(getFilePath(file));
+    if (!ARCHIVE_EXT_RE.test(name)) return false;
+    if (name.startsWith("._")) return false;
+    if (relPath.split("/").includes("__MACOSX")) return false;
+    return true;
+  }
+
+  function loadArchiveLibrary() {
+    if (!archiveLibPromise) {
+      archiveLibPromise = (async () => {
+        const pkg = await import(LIBARCHIVE_ESM_URL);
+        const ArchiveReader = pkg.ArchiveReader || (pkg.default && pkg.default.ArchiveReader);
+        const libarchiveWasm = pkg.libarchiveWasm || (pkg.default && pkg.default.libarchiveWasm);
+        if (typeof ArchiveReader !== "function" || typeof libarchiveWasm !== "function") {
+          throw new Error("Archive reader module did not expose expected exports.");
+        }
+        const mod = await libarchiveWasm({
+          locateFile: () => LIBARCHIVE_WASM_URL,
+        });
+        return { ArchiveReader, mod };
+      })().catch((err) => {
+        archiveLibPromise = null;
+        throw err;
+      });
+    }
+    return archiveLibPromise;
+  }
+
+  async function extractAbfFilesFromArchive(archiveFile) {
+    const buffer = await archiveFile.arrayBuffer();
+    if (buffer.byteLength === 0) return [];
+
+    const { ArchiveReader, mod } = await loadArchiveLibrary();
+    const archivePath = normalizeRelPath(getFilePath(archiveFile));
+    const lastSlash = archivePath.lastIndexOf("/");
+    const archiveDir = lastSlash >= 0 ? archivePath.slice(0, lastSlash) : "";
+    const archiveStem = (archiveFile.name || "").replace(ARCHIVE_EXT_RE, "");
+
+    const extracted = [];
+    let reader = null;
+    try {
+      reader = new ArchiveReader(mod, new Int8Array(buffer));
+      for (const entry of reader.entries()) {
+        if (entry.getFiletype() !== "File") continue;
+
+        const entryPath = normalizeRelPath(entry.getPathname());
+        if (!isValidAbfPath(entryPath)) continue;
+
+        if (entry.isEncrypted()) {
+          throw new Error("Password-protected archives are not supported.");
+        }
+
+        const rawBytes = entry.readData();
+        const bytes = rawBytes
+          ? new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+          : new Uint8Array(0);
+
+        const baseName = entryPath.split("/").pop() || "recording.abf";
+        let relPath;
+        if (entryPath.includes("/")) {
+          relPath = archiveDir ? `${archiveDir}/${entryPath}` : entryPath;
+        } else {
+          const prefix = archiveDir
+            ? archiveStem
+              ? `${archiveDir}/${archiveStem}`
+              : archiveDir
+            : archiveStem;
+          relPath = prefix ? `${prefix}/${entryPath}` : entryPath;
+        }
+
+        const mtime = entry.getModificationTime();
+        const lastModified =
+          Number.isFinite(mtime) && mtime > 0 ? mtime : archiveFile.lastModified || Date.now();
+
+        const extractedFile = new File([bytes], baseName, { lastModified });
+        try {
+          Object.defineProperty(extractedFile, "_relativePath", { value: relPath, configurable: true });
+        } catch {
+          extractedFile._relativePath = relPath;
+        }
+        extracted.push(extractedFile);
+      }
+    } finally {
+      if (reader) {
+        reader.free();
+      }
+    }
+
+    return extracted;
   }
 
   function renderFileQueue() {
@@ -235,18 +349,51 @@
     updateRunControls();
   }
 
-  function addFiles(fileList, { fromFolder = false } = {}) {
+  async function addFiles(fileList, { fromFolder = false } = {}) {
     clearGlobalError();
     const incoming = Array.from(fileList || []);
     const abfFiles = incoming.filter(isValidAbfFile);
+    const archiveFiles = incoming.filter(isArchiveFile);
+    const archiveErrors = [];
 
-    if ((incoming.length > 0 || fromFolder) && abfFiles.length === 0) {
-      showGlobalError(
-        "No .abf files found",
-        fromFolder
-          ? "The selected folder did not contain any Clampfit .abf files."
-          : "Please select Clampfit .abf recordings (files ending in .abf)."
-      );
+    if (archiveFiles.length > 0) {
+      extractingArchivesCount += 1;
+      updateRunControls();
+      try {
+        for (const archiveFile of archiveFiles) {
+          try {
+            const unpacked = await extractAbfFilesFromArchive(archiveFile);
+            abfFiles.push(...unpacked);
+          } catch (err) {
+            const reason = err && err.message ? String(err.message).trim() : "";
+            archiveErrors.push(
+              reason
+                ? `Could not extract ${archiveFile.name}: ${reason}`
+                : `Could not read ${archiveFile.name}. Make sure it is a valid, unencrypted .zip, .rar, or .7z archive.`
+            );
+          }
+        }
+      } finally {
+        extractingArchivesCount = Math.max(0, extractingArchivesCount - 1);
+        updateRunControls();
+      }
+    }
+
+    const treatAsFolder = fromFolder || archiveFiles.length > 0;
+
+    if (abfFiles.length === 0) {
+      if (archiveErrors.length > 0) {
+        showGlobalError("Could not extract archive", archiveErrors.join(" "));
+        return;
+      }
+      if (incoming.length > 0 || treatAsFolder) {
+        showGlobalError(
+          "No .abf files found",
+          treatAsFolder
+            ? "The selected folder did not contain any Clampfit .abf files."
+            : "Please select Clampfit .abf recordings (files ending in .abf)."
+        );
+      }
       return;
     }
 
@@ -262,6 +409,10 @@
 
     selectedFiles.sort((a, b) => getFilePath(a).localeCompare(getFilePath(b), undefined, { numeric: true }));
     renderFileQueue();
+
+    if (archiveErrors.length > 0) {
+      showGlobalError("Some archives could not be extracted", archiveErrors.join(" "));
+    }
   }
 
   function revokeResultUrls() {
@@ -690,7 +841,7 @@
   }
 
   async function startAnalysis() {
-    if (!engineReady || isRunning || selectedFiles.length === 0) return;
+    if (!engineReady || isRunning || extractingArchivesCount > 0 || selectedFiles.length === 0) return;
 
     const tStart = Number(optTStartEl.value);
     const vMin = parseInt(optVMinEl.value, 10);
@@ -963,7 +1114,7 @@
     setUploadMenuOpen(false);
     try {
       const { files, hasDirectory } = await extractDroppedFiles(e.dataTransfer);
-      addFiles(files, { fromFolder: hasDirectory });
+      await addFiles(files, { fromFolder: hasDirectory });
     } catch (err) {
       showGlobalError("Could not read dropped folder", err && err.message ? err.message : String(err));
     }
@@ -971,14 +1122,16 @@
 
   fileInputEl.addEventListener("change", () => {
     setUploadMenuOpen(false);
-    addFiles(fileInputEl.files);
+    const files = Array.from(fileInputEl.files || []);
     fileInputEl.value = "";
+    void addFiles(files);
   });
 
   folderInputEl.addEventListener("change", () => {
     setUploadMenuOpen(false);
-    addFiles(folderInputEl.files, { fromFolder: true });
+    const files = Array.from(folderInputEl.files || []);
     folderInputEl.value = "";
+    void addFiles(files, { fromFolder: true });
   });
 
   clearFilesBtn.addEventListener("click", () => {
