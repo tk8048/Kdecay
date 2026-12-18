@@ -25,7 +25,7 @@ async function initEngine() {
     micropip.destroy();
 
     postStatus("loading", "Loading Kdecay.py…");
-    importScripts("./kdecay_source.js?v=9");
+    importScripts("./kdecay_source.js?v=10");
     if (typeof self.KDECAY_SOURCE !== "string" || !self.KDECAY_SOURCE) {
       throw new Error("Could not load bundled Kdecay.py source");
     }

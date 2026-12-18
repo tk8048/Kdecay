@@ -390,8 +390,8 @@
         showGlobalError(
           "No .abf files found",
           treatAsFolder
-            ? "The selected folder did not contain any Clampfit .abf files."
-            : "Please select Clampfit .abf recordings (files ending in .abf)."
+            ? "The selected folder did not contain any Clampex .abf files."
+            : "Please select Clampex .abf recordings (files ending in .abf)."
         );
       }
       return;
@@ -710,7 +710,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js?v=9");
+    worker = new Worker("./worker.js?v=10");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;

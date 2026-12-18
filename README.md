@@ -1,6 +1,6 @@
 # Kdecay
 
-Batch-fit Clampfit `.abf` current traces and export fitted parameters, trace/fit tables, and summary plots — directly in your browser at **[https://tk8048.github.io/Kdecay/](https://tk8048.github.io/Kdecay/)**.
+Batch-fit Clampex `.abf` current traces and export fitted parameters, trace/fit tables, and summary plots — directly in your browser at **[https://tk8048.github.io/Kdecay/](https://tk8048.github.io/Kdecay/)**.
 
 ---
 
@@ -29,7 +29,7 @@ Batch-fit Clampfit `.abf` current traces and export fitted parameters, trace/fit
 
 | Toggle | Default | Description |
 | :--- | :--- | :--- |
-| **I am modeling conventional currents** | Off | Uses the adaptive multi-exponential decay model instead of the default 9-parameter sigmoidal-shoulder model |
+| **I am fitting conventional currents** | Off | Uses the adaptive multi-exponential decay model instead of the default 9-parameter sigmoidal-shoulder model |
 | **Invert Currents** | Off | Multiplies current traces by `-1` before fitting |
 
 ---
@@ -56,7 +56,7 @@ $$y(t) = \bigl(1 - e^{-t/\tau_r}\bigr)\left[\, y_\infty + K e^{-t/\tau_d} + A e^
 - **Parameters reported:** `K` (fast inactivation amplitude), `Tr` (activation rise $\tau_r$), `Td` (fast decay $\tau_d$), `A` (slow inactivation amplitude), `Te` (slow decay $\tau_e$), `B`, `ts`, `w` (sigmoidal shoulder amplitude, midpoint, width), `yinf` (steady-state current), normalized amplitude fractions (`k/tot`, `A/tot`, `B/tot`, `yinf/tot`), and `R2`.
 - **Constraints:** Non-negative amplitudes ($K, A, B, y_\infty \ge 0$) and strict kinetic ordering $\tau_r < \tau_d < \tau_e$.
 
-### Conventional Currents Model *(when "I am modeling conventional currents" is checked)*
+### Conventional Currents Model *(when "I am fitting conventional currents" is checked)*
 
 $$y(t) = \bigl(1 - e^{-t/\tau_r}\bigr)\left(\sum_{i=1}^{n} A_i e^{-t/\tau_{d,i}}\right) + y_\infty$$
 
@@ -81,12 +81,10 @@ python3 Kdecay.py path/to/abf_folder [-r] [--outdir results]
 
 **Flags:** `--channel` (`IN 0C`), `--voltage-channel` (`IN 1`), `--t-start` (`12.0`), `--v-min` (`-20`), `--v-max` (`100`), `--invert-currents`, `--currents-only`, `--conventional-currents`, `-r`/`--recursive`, `--outdir`.
 
-Note for developers editing <code>Kdecay.py</code></summary>
+### Note for developers editing `Kdecay.py`
 
 The web app loads `Kdecay.py` via `kdecay_source.js`. After modifying `Kdecay.py`, regenerate `kdecay_source.js`:
 
 ```bash
 python3 -c 'import json, pathlib; pathlib.Path("kdecay_source.js").write_text("self.KDECAY_SOURCE = " + json.dumps(pathlib.Path("Kdecay.py").read_text()) + ";\n")'
 ```
-
-</details>
