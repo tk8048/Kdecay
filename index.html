@@ -19,7 +19,12 @@
     type="image/svg+xml"
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23172026'/%3E%3Cpath d='M4 23h3.5c1.3 0 1.8-15 3.3-15 1.5 0 2.3 6 5.2 9s6.8 4.2 12 4.6' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
   />
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css"
+    crossorigin="anonymous"
+  />
+  <link rel="stylesheet" href="./styles.css?v=8" />
 </head>
 <body>
   <header class="site-header">
@@ -237,7 +242,10 @@
             through <code>1.0 ms</code> before the step-off capacitive transient using multi-start Variable Projection (NNLS)
             followed by bounded Trust-Region Reflective nonlinear least squares with an exact analytical Jacobian:
           </p>
-          <div class="equation-box">
+          <div
+            class="equation-box"
+            data-latex="y(t) = \left(1 - e^{-t/\tau_r}\right)\left[\, y_\infty + K e^{-t/\tau_d} + A e^{-t/\tau_e} + \frac{B}{1 + \exp\!\left(\frac{t - t_s}{w}\right)} \,\right]"
+          >
             y(t) = (1 − exp(−t / Tr)) · [ yinf + K·exp(−t / Td) + A·exp(−t / Te) + B / (1 + exp((t − ts) / w)) ]
           </div>
           <p>Outputs are exported inside <code>results/</code>:</p>
@@ -254,7 +262,10 @@
             exponentials <code>n</code> per trace via BIC and component separation) using Variable Projection (NNLS)
             and bounded Trust-Region Reflective nonlinear least squares with an exact analytical Jacobian:
           </p>
-          <div class="equation-box">
+          <div
+            class="equation-box"
+            data-latex="y(t) = \left(1 - e^{-t/\tau_r}\right)\left(\sum_{i=1}^{n} A_i e^{-t/\tau_{d,i}}\right) + y_\infty"
+          >
             y(t) = (1 − exp(−t / Tr)) · Σ<sub>i=1..n</sub> [ A<sub>i</sub> · exp(−t / Td<sub>i</sub>) ] + yinf
           </div>
           <p>Outputs are exported inside <code>results/</code>:</p>
@@ -274,6 +285,10 @@
     <img id="lightbox-img" alt="Full-size Kdecay fit summary" />
   </div>
 
-  <script src="./app.js?v=7"></script>
+  <script
+    src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js"
+    crossorigin="anonymous"
+  ></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

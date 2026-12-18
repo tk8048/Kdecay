@@ -1033,7 +1033,21 @@
     }
   });
 
+  function renderMathEquations() {
+    if (typeof window.katex === "undefined" || typeof window.katex.render !== "function") return;
+    document.querySelectorAll(".equation-box[data-latex]").forEach((el) => {
+      const tex = el.getAttribute("data-latex");
+      if (!tex) return;
+      try {
+        window.katex.render(tex, el, { displayMode: true, throwOnError: false });
+      } catch {
+        // Keep plain-text fallback if KaTeX fails
+      }
+    });
+  }
+
   // Boot
+  renderMathEquations();
   syncCurrentsOnlyState();
   syncModelReference();
   updateOptionsHint();
