@@ -19,6 +19,8 @@ For each recording, writes three outputs into ``<data_folder>/results/``:
 from __future__ import annotations
 
 import argparse
+import math
+import re
 import shutil
 import sys
 import time
@@ -88,6 +90,36 @@ class TraceFitResult:
         }
 
 
+@dataclass
+class ConventionalTraceFitResult:
+    voltage_mv: int
+    sweep_index: int
+    Tr: float
+    A: list[float]
+    Td: list[float]
+    Td_weighted: float
+    yinf: float
+    r_squared: float
+    t_ms: np.ndarray
+    y_actual: np.ndarray
+    y_fit: np.ndarray
+
+    def parameter_row(self, max_exp: int, currents_only: bool = False) -> dict[str, float | int | str]:
+        first_col = ("sweep", f"Sweep {self.sweep_index + 1}") if currents_only else ("voltage", self.voltage_mv)
+        row: dict[str, float | int | str] = {
+            first_col[0]: first_col[1],
+            "Tr": self.Tr,
+        }
+        for i in range(max_exp):
+            row[f"A{i + 1}"] = self.A[i] if i < len(self.A) else np.nan
+        for i in range(max_exp):
+            row[f"Td{i + 1}"] = self.Td[i] if i < len(self.Td) else np.nan
+        row["Td_weighted"] = self.Td_weighted
+        row["yinf"] = self.yinf
+        row["R2"] = self.r_squared
+        return row
+
+
 PARAMETER_COLUMNS = [
     "voltage",
     "K",
@@ -109,6 +141,14 @@ PARAMETER_COLUMNS = [
 SWEEP_PARAMETER_COLUMNS = ["sweep", *PARAMETER_COLUMNS[1:]]
 
 
+def conventional_parameter_columns(max_exp: int, currents_only: bool = False) -> list[str]:
+    """Column ordering for conventional multi-exponential decay parameter tables."""
+    first = "sweep" if currents_only else "voltage"
+    a_cols = [f"A{i}" for i in range(1, max_exp + 1)]
+    td_cols = [f"Td{i}" for i in range(1, max_exp + 1)]
+    return [first, "Tr", *a_cols, *td_cols, "Td_weighted", "yinf", "R2"]
+
+
 @dataclass
 class RecordingFitResult:
     name: str
@@ -117,10 +157,28 @@ class RecordingFitResult:
     units: str
     t_start_ms: float
     t_end_ms: float
-    traces: list[TraceFitResult]
+    traces: list[TraceFitResult] | list[ConventionalTraceFitResult]
     currents_only: bool = False
+    conventional_currents: bool = False
+
+    @property
+    def max_exponentials(self) -> int:
+        if not self.conventional_currents:
+            return 0
+        return max((len(tr.Td) for tr in self.traces if isinstance(tr, ConventionalTraceFitResult)), default=1)
 
     def parameters_dataframe(self) -> pd.DataFrame:
+        if self.conventional_currents:
+            m = self.max_exponentials
+            cols = conventional_parameter_columns(m, currents_only=self.currents_only)
+            return pd.DataFrame(
+                [
+                    tr.parameter_row(max_exp=m, currents_only=self.currents_only)
+                    for tr in self.traces
+                    if isinstance(tr, ConventionalTraceFitResult)
+                ],
+                columns=cols,
+            )
         cols = SWEEP_PARAMETER_COLUMNS if self.currents_only else PARAMETER_COLUMNS
         return pd.DataFrame(
             [tr.parameter_row(currents_only=self.currents_only) for tr in self.traces],
@@ -429,6 +487,271 @@ def fit_trace(
     return result, x_best
 
 
+def eval_conventional_model_and_jacobian(
+    params: np.ndarray, t: np.ndarray, n_exp: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Evaluate the conventional multi-exponential model and its exact analytical Jacobian.
+
+    Model:
+        y(t) = (1 - exp(-t/Tr)) * sum_{i=1..n} (A_i * exp(-t/Td_i)) + yinf
+
+    Internally optimizes ``params = [Tr, A_1..A_n, td_1, dT_2..dT_n, yinf]`` where
+    ``A_i >= 0`` and ``Td_k = td_1 + sum_{m=2..k} dT_m`` so that
+    ``Td_1 < Td_2 < ... < Td_n``.
+    """
+    tr = float(params[0])
+    a = params[1 : 1 + n_exp]
+    td = np.cumsum(params[1 + n_exp : 1 + 2 * n_exp])
+    yinf = float(params[1 + 2 * n_exp])
+
+    er = np.exp(-t / tr)
+    act = 1.0 - er
+    E = np.exp(-t[:, None] / td[None, :])
+    S = E @ a
+    y = act * S + yinf
+
+    J = np.empty((len(t), 2 * n_exp + 2), dtype=float)
+    J[:, 0] = -(t / (tr * tr)) * er * S
+    J[:, 1 : 1 + n_exp] = act[:, None] * E
+    G = (act * t)[:, None] * (a / (td * td))[None, :] * E
+    J[:, 1 + n_exp : 1 + 2 * n_exp] = np.cumsum(G[:, ::-1], axis=1)[:, ::-1]
+    J[:, 1 + 2 * n_exp] = 1.0
+    return y, J
+
+
+def eval_conventional_model(
+    t: np.ndarray,
+    Tr: float,
+    A: list[float] | np.ndarray,
+    Td: list[float] | np.ndarray,
+    yinf: float,
+) -> np.ndarray:
+    """Evaluate y(t) = (1 - exp(-t/Tr)) * sum(A_i * exp(-t/Td_i)) + yinf."""
+    a_arr = np.asarray(A, dtype=float)
+    td_arr = np.asarray(Td, dtype=float)
+    act = 1.0 - np.exp(-t / Tr)
+    E = np.exp(-t[:, None] / td_arr[None, :])
+    return act * (E @ a_arr) + yinf
+
+
+def _solve_conventional_varpro(
+    t_sub: np.ndarray,
+    y_sub: np.ndarray,
+    tr0: float,
+    td_vec: np.ndarray,
+) -> tuple[float, np.ndarray, float]:
+    """Solve exact NNLS for C_1..C_n >= 0 and free yinf given nonlinear (Tr, Td_1..Td_n)."""
+    act = 1.0 - np.exp(-t_sub / tr0)
+    X = act[:, None] * np.exp(-t_sub[:, None] / td_vec[None, :])
+    x_mean = np.mean(X, axis=0)
+    y_mean = float(np.mean(y_sub))
+    c, _ = nnls(X - x_mean, y_sub - y_mean)
+    yinf = float(y_mean - float(x_mean @ c))
+    resid = y_sub - (X @ c + yinf)
+    return float(np.sum(resid * resid)), c, yinf
+
+
+def _pack_conventional_params(tr: float, c: np.ndarray, td: np.ndarray, yinf: float) -> np.ndarray:
+    td_raw = np.empty_like(td, dtype=float)
+    td_raw[0] = td[0]
+    if len(td) > 1:
+        td_raw[1:] = np.diff(td)
+    return np.concatenate([[tr], c, td_raw, [yinf]]).astype(float)
+
+
+def _fit_conventional_fixed_n(
+    t: np.ndarray,
+    y: np.ndarray,
+    t_sub: np.ndarray,
+    y_sub: np.ndarray,
+    n_exp: int,
+    t_max: float,
+    y_min: float,
+    y_max: float,
+    y_span: float,
+    prev_opt_x: np.ndarray | None = None,
+    warm_start: np.ndarray | None = None,
+) -> tuple[np.ndarray, float]:
+    """Fit the conventional model with a fixed number ``n_exp`` of decay exponentials."""
+    c_ub = 20.0 * y_span
+    td_ub = 2.0 * t_max
+    yinf_lb = min(0.0, y_min) - y_span
+    yinf_ub = max(0.0, y_max) + y_span
+
+    lb = np.concatenate([[0.05], np.zeros(n_exp), [0.2], np.full(n_exp - 1, 0.5), [yinf_lb]])
+    ub = np.concatenate([[50.0], np.full(n_exp, c_ub), np.full(n_exp, td_ub), [yinf_ub]])
+
+    candidates: list[tuple[float, np.ndarray]] = []
+    if n_exp == 1:
+        for tr0 in (0.3, 1.0, 3.5):
+            for td1 in (2.5, 10.0, 35.0, 120.0, min(300.0, 1.2 * t_max)):
+                candidates.append((tr0, np.array([td1], dtype=float)))
+    else:
+        # Canonical log-spaced seeds
+        lo_grid = (1.5, 4.0) if n_exp <= 3 else (1.2,)
+        hi_grid = (min(120.0, 0.6 * t_max), min(300.0, 1.1 * t_max))
+        for tr0 in (0.4, 1.5):
+            for lo in lo_grid:
+                for hi in hi_grid:
+                    if hi > lo * (1.6 ** (n_exp - 1)):
+                        candidates.append((tr0, np.geomspace(lo, hi, n_exp)))
+
+        # Expand the converged (n_exp - 1) fit by inserting one new decay timescale
+        if prev_opt_x is not None:
+            prev_n = n_exp - 1
+            prev_tr = float(prev_opt_x[0])
+            prev_td = np.cumsum(prev_opt_x[1 + prev_n : 1 + 2 * prev_n])
+            insert_points: list[float] = [max(0.3, prev_td[0] * 0.28)]
+            for idx in range(prev_n - 1):
+                insert_points.append(float(np.sqrt(prev_td[idx] * prev_td[idx + 1])))
+            insert_points.append(min(prev_td[-1] * 3.2, 1.5 * t_max))
+            for new_td in insert_points:
+                td_cand = np.sort(np.append(prev_td, new_td))
+                for k in range(1, n_exp):
+                    if td_cand[k] <= td_cand[k - 1] + 0.55:
+                        td_cand[k] = td_cand[k - 1] + 0.55
+                candidates.append((prev_tr, td_cand))
+
+    scored: list[tuple[float, np.ndarray]] = []
+    for tr0, td_vec in candidates:
+        td_clamped = td_vec.copy()
+        td_clamped[0] = np.clip(td_clamped[0], 0.25, td_ub - 1.0)
+        for k in range(1, n_exp):
+            td_clamped[k] = max(td_clamped[k], td_clamped[k - 1] + 0.55)
+        sse_sub, c0, yinf0 = _solve_conventional_varpro(t_sub, y_sub, tr0, td_clamped)
+        p0 = _pack_conventional_params(tr0, c0, td_clamped, yinf0)
+        p0 = np.clip(p0, lb + 1e-6, ub - 1e-6)
+        scored.append((sse_sub, p0))
+
+    scored.sort(key=lambda item: item[0])
+    starts = [p0 for _, p0 in scored[:3]]
+    if warm_start is not None and len(warm_start) == len(lb):
+        starts.insert(0, np.clip(warm_start, lb + 1e-6, ub - 1e-6))
+
+    best_opt = None
+    for p0 in starts:
+        opt = least_squares(
+            lambda p: eval_conventional_model_and_jacobian(p, t, n_exp)[0] - y,
+            p0,
+            jac=lambda p: eval_conventional_model_and_jacobian(p, t, n_exp)[1],
+            bounds=(lb, ub),
+            method="trf",
+            x_scale="jac",
+            max_nfev=600,
+        )
+        if best_opt is None or opt.cost < best_opt.cost:
+            best_opt = opt
+
+    assert best_opt is not None
+    x_best = best_opt.x
+    sse_full = float(2.0 * best_opt.cost)
+    return x_best, sse_full
+
+
+def fit_conventional_trace(
+    t: np.ndarray,
+    y: np.ndarray,
+    voltage_mv: int = 0,
+    sweep_index: int = 0,
+    warm_starts: dict[int, np.ndarray] | None = None,
+    max_exp: int = 6,
+) -> tuple[ConventionalTraceFitResult, dict[int, np.ndarray]]:
+    """Adaptively fit y(t) = A*(1 - exp(-t/Tr))*sum(B_i*exp(-t/Td_i)) + yinf.
+
+    Starts at n = 1 decay exponential and increments n while adding another
+    component yields a statistically and physically meaningful improvement
+    (strong BIC gain, substantive SSE reduction, non-negligible amplitude weight
+    >= 2%, and distinct timescales Td_{i+1} / Td_i >= 1.5).
+    """
+    t_max = float(t[-1])
+    if t_max <= 0.0:
+        raise ValueError("Fitting time window must span a positive duration.")
+
+    n_pts = len(t)
+    y_min = float(np.min(y))
+    y_max = float(np.max(y))
+    y_span = max(y_max - y_min, 1.0)
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+
+    step = max(1, n_pts // 400)
+    t_sub = t[::step]
+    y_sub = y[::step]
+
+    fitted_warm: dict[int, np.ndarray] = dict(warm_starts) if warm_starts else {}
+
+    best_n = 1
+    best_x, best_sse = _fit_conventional_fixed_n(
+        t, y, t_sub, y_sub, 1, t_max, y_min, y_max, y_span,
+        warm_start=fitted_warm.get(1),
+    )
+    fitted_warm[1] = best_x
+    best_r2 = 1.0 - best_sse / ss_tot if ss_tot > 0.0 else 1.0
+
+    for n_exp in range(2, max_exp + 1):
+        # Already essentially noiseless/exact; no additional exponential needed
+        if best_r2 >= 0.9999999 or best_sse <= 1e-12:
+            break
+
+        cand_x, cand_sse = _fit_conventional_fixed_n(
+            t, y, t_sub, y_sub, n_exp, t_max, y_min, y_max, y_span,
+            prev_opt_x=best_x,
+            warm_start=fitted_warm.get(n_exp),
+        )
+        fitted_warm[n_exp] = cand_x
+
+        if cand_sse >= best_sse or cand_sse <= 0.0:
+            break
+
+        c_cand = cand_x[1 : 1 + n_exp]
+        td_cand = np.cumsum(cand_x[1 + n_exp : 1 + 2 * n_exp])
+        a_cand = float(np.sum(c_cand))
+        if a_cand <= 0.0:
+            break
+
+        weights = c_cand / a_cand
+        min_weight = float(np.min(weights))
+        min_ratio = float(np.min(td_cand[1:] / td_cand[:-1]))
+
+        rel_sse_drop = (best_sse - cand_sse) / best_sse
+        delta_bic = n_pts * math.log(cand_sse / best_sse) + 2.0 * math.log(max(n_pts, 2))
+
+        meaningful_drop = rel_sse_drop >= 0.05 or (best_r2 < 0.998 and rel_sse_drop >= 0.02)
+        if delta_bic < -10.0 and meaningful_drop and min_weight >= 0.02 and min_ratio >= 1.5:
+            best_n = n_exp
+            best_x = cand_x
+            best_sse = cand_sse
+            best_r2 = 1.0 - best_sse / ss_tot if ss_tot > 0.0 else 1.0
+        else:
+            break
+
+    tr = float(best_x[0])
+    a_best = best_x[1 : 1 + best_n]
+    td_best = np.cumsum(best_x[1 + best_n : 1 + 2 * best_n])
+    yinf = float(best_x[1 + 2 * best_n])
+
+    a_tot = float(np.sum(a_best))
+    td_weighted = float(np.sum(a_best * td_best) / a_tot) if a_tot > 0.0 else float("nan")
+
+    y_fit, _ = eval_conventional_model_and_jacobian(best_x, t, best_n)
+    ss_res = float(np.sum((y - y_fit) ** 2))
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0.0 else 1.0
+
+    result = ConventionalTraceFitResult(
+        voltage_mv=voltage_mv,
+        sweep_index=sweep_index,
+        Tr=tr,
+        A=[float(v) for v in a_best],
+        Td=[float(v) for v in td_best],
+        Td_weighted=td_weighted,
+        yinf=yinf,
+        r_squared=r2,
+        t_ms=t.copy(),
+        y_actual=y.copy(),
+        y_fit=y_fit,
+    )
+    return result, fitted_warm
+
+
 def analyze_recording(
     abf_path: str | Path,
     channel_name: str = "IN 0C",
@@ -439,6 +762,7 @@ def analyze_recording(
     v_max: int = 100,
     invert_currents: bool = False,
     currents_only: bool = False,
+    conventional_currents: bool = False,
     on_trace_done: Callable[[int, int, int], None] | None = None,
 ) -> RecordingFitResult:
     """Load an ABF recording, select sweeps, and fit from t_start_ms."""
@@ -464,14 +788,19 @@ def analyze_recording(
 
     if currents_only:
         total_traces = Y.shape[1]
-        ordered_traces: list[TraceFitResult] = []
-        warm: np.ndarray | None = None
+        ordered_traces: list = []
+        warm_std: np.ndarray | None = None
+        warm_conv: dict[int, np.ndarray] | None = None
         for s in range(total_traces):
             sweep_num = s + 1
-            tr_res, x_opt = fit_trace(
-                t_fit, Y[mask, s], voltage_mv=sweep_num, sweep_index=s, warm_start=warm
-            )
-            warm = x_opt
+            if conventional_currents:
+                tr_res, warm_conv = fit_conventional_trace(
+                    t_fit, Y[mask, s], voltage_mv=sweep_num, sweep_index=s, warm_starts=warm_conv
+                )
+            else:
+                tr_res, warm_std = fit_trace(
+                    t_fit, Y[mask, s], voltage_mv=sweep_num, sweep_index=s, warm_start=warm_std
+                )
             ordered_traces.append(tr_res)
             if on_trace_done is not None:
                 on_trace_done(sweep_num, total_traces, sweep_num)
@@ -488,12 +817,17 @@ def analyze_recording(
 
         # Fit from highest voltage (+100 mV, highest SNR) down to -20 mV so warm-starts
         # propagate cleanly from high-SNR traces to smaller low-voltage traces.
-        fitted_by_v: dict[int, TraceFitResult] = {}
-        warm = None
+        fitted_by_v: dict[int, TraceFitResult | ConventionalTraceFitResult] = {}
+        warm_std = None
+        warm_conv = None
         total_traces = len(selected)
         for done_idx, (s, v) in enumerate(reversed(selected), start=1):
-            tr_res, x_opt = fit_trace(t_fit, Y[mask, s], voltage_mv=v, sweep_index=s, warm_start=warm)
-            warm = x_opt
+            if conventional_currents:
+                tr_res, warm_conv = fit_conventional_trace(
+                    t_fit, Y[mask, s], voltage_mv=v, sweep_index=s, warm_starts=warm_conv
+                )
+            else:
+                tr_res, warm_std = fit_trace(t_fit, Y[mask, s], voltage_mv=v, sweep_index=s, warm_start=warm_std)
             fitted_by_v[v] = tr_res
             if on_trace_done is not None:
                 on_trace_done(done_idx, total_traces, v)
@@ -509,13 +843,57 @@ def analyze_recording(
         t_end_ms=t_end,
         traces=ordered_traces,
         currents_only=currents_only,
+        conventional_currents=conventional_currents,
     )
 
 
 def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Path:
-    """Render a 5x3 grid: actual/fitted traces (grey/red) plus all 14 parameters vs. voltage."""
-    fig, axes = plt.subplots(5, 3, figsize=(16.0, 19.0))
-    flat_axes = axes.ravel()
+    """Render a grid: actual/fitted traces (grey/red) plus fitted parameters vs. voltage/sweep."""
+    df = result.parameters_dataframe()
+    if result.currents_only:
+        x_vals = np.array([tr.sweep_index + 1 for tr in result.traces], dtype=float)
+        x_label = "Sweep"
+    else:
+        x_vals = df["voltage"].to_numpy(dtype=float)
+        x_label = "Voltage (mV)"
+
+    if result.conventional_currents:
+        m = result.max_exponentials
+        param_specs: list[tuple[str, str, str, str, bool]] = [
+            ("Tr", "Tr", "Tr (ms)", "#1d4ed8", False),
+        ]
+        for i in range(1, m + 1):
+            param_specs.append((f"A{i}", f"A{i}", f"A{i} ({result.units})", "#1d4ed8", False))
+        for i in range(1, m + 1):
+            param_specs.append((f"Td{i}", f"Td{i}", f"Td{i} (ms)", "#1d4ed8", False))
+        param_specs.extend([
+            ("Td_weighted", "Td_weighted", "Td_weighted (ms)", "#0369a1", False),
+            ("yinf", "yinf", f"yinf ({result.units})", "#1d4ed8", False),
+            ("R2", "R2", "R²", "#7c3aed", False),
+        ])
+        ncols = 3
+        nrows = math.ceil((1 + len(param_specs)) / ncols)
+        fig, axes = plt.subplots(nrows, ncols, figsize=(16.0, 3.8 * nrows))
+    else:
+        param_specs = [
+            ("K", "K", f"K ({result.units})", "#1d4ed8", False),
+            ("Tr", "Tr", "Tr (ms)", "#1d4ed8", False),
+            ("Td", "Td", "Td (ms)", "#1d4ed8", False),
+            ("A", "A", f"A ({result.units})", "#1d4ed8", False),
+            ("Te", "Te", "Te (ms)", "#1d4ed8", False),
+            ("B", "B", f"B ({result.units})", "#1d4ed8", False),
+            ("ts", "ts", "ts (ms)", "#1d4ed8", False),
+            ("w", "w", "w (ms)", "#1d4ed8", False),
+            ("yinf", "yinf", f"yinf ({result.units})", "#1d4ed8", False),
+            ("k/tot", "k/tot", "k / tot", "#0f766e", True),
+            ("A/tot", "A/tot", "A / tot", "#0f766e", True),
+            ("B/tot", "B/tot", "B / tot", "#0f766e", True),
+            ("yinf/tot", "yinf/tot", "yinf / tot", "#0f766e", True),
+            ("R2", "R2", "R²", "#7c3aed", False),
+        ]
+        fig, axes = plt.subplots(5, 3, figsize=(16.0, 19.0))
+
+    flat_axes = np.atleast_1d(axes).ravel()
 
     # Panel 1 (row 0, col 0): Actual traces in grey with fitted curves overlaid in red
     ax0 = flat_axes[0]
@@ -543,32 +921,6 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
     ax0.grid(alpha=0.25)
     ax0.legend(frameon=True, fontsize=8.5)
 
-    # Panels 2..15: Each parameter / fraction / R2 vs. voltage (or sweep index)
-    df = result.parameters_dataframe()
-    if result.currents_only:
-        x_vals = np.array([tr.sweep_index + 1 for tr in result.traces], dtype=float)
-        x_label = "Sweep"
-    else:
-        x_vals = df["voltage"].to_numpy(dtype=float)
-        x_label = "Voltage (mV)"
-
-    param_specs = [
-        ("K", "K", f"K ({result.units})", "#1d4ed8", False),
-        ("Tr", "Tr", "Tr (ms)", "#1d4ed8", False),
-        ("Td", "Td", "Td (ms)", "#1d4ed8", False),
-        ("A", "A", f"A ({result.units})", "#1d4ed8", False),
-        ("Te", "Te", "Te (ms)", "#1d4ed8", False),
-        ("B", "B", f"B ({result.units})", "#1d4ed8", False),
-        ("ts", "ts", "ts (ms)", "#1d4ed8", False),
-        ("w", "w", "w (ms)", "#1d4ed8", False),
-        ("yinf", "yinf", f"yinf ({result.units})", "#1d4ed8", False),
-        ("k/tot", "k/tot", "k / tot", "#0f766e", True),
-        ("A/tot", "A/tot", "A / tot", "#0f766e", True),
-        ("B/tot", "B/tot", "B / tot", "#0f766e", True),
-        ("yinf/tot", "yinf/tot", "yinf / tot", "#0f766e", True),
-        ("R2", "R2", "R²", "#7c3aed", False),
-    ]
-
     for ax, (col, title, ylabel, color, is_fraction) in zip(flat_axes[1:], param_specs):
         vals = df[col].to_numpy(dtype=float)
         ax.plot(x_vals, vals, marker="o", ms=4.5, lw=1.4, color=color)
@@ -581,9 +933,14 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
         if is_fraction:
             ax.set_ylim(-0.04, 1.04)
         elif col == "R2":
-            y_min = min(float(np.min(vals)), 0.99)
-            pad = max(0.005, (1.0 - y_min) * 0.12)
-            ax.set_ylim(max(0.0, y_min - pad), 1.0 + min(pad * 0.4, 0.005))
+            finite_vals = vals[np.isfinite(vals)]
+            if len(finite_vals) > 0:
+                y_min = min(float(np.min(finite_vals)), 0.99)
+                pad = max(0.005, (1.0 - y_min) * 0.12)
+                ax.set_ylim(max(0.0, y_min - pad), 1.0 + min(pad * 0.4, 0.005))
+
+    for unused_ax in flat_axes[1 + len(param_specs) :]:
+        unused_ax.set_visible(False)
 
     if result.currents_only:
         n_sweeps = len(result.traces)
@@ -642,7 +999,19 @@ def combine_parameter_dataframes(
     by all cells at the next voltage (or Sweep 2), and so on with no blank rows.
     """
     is_sweep_mode = any("sweep" in df.columns for _, df in named_dfs if not df.empty)
-    base_cols = SWEEP_PARAMETER_COLUMNS if is_sweep_mode else PARAMETER_COLUMNS
+    is_conventional = any("Td_weighted" in df.columns for _, df in named_dfs if not df.empty)
+
+    if is_conventional:
+        max_exp = 1
+        for _, df in named_dfs:
+            for col in df.columns:
+                m = re.fullmatch(r"Td(\d+)", str(col))
+                if m:
+                    max_exp = max(max_exp, int(m.group(1)))
+        base_cols = conventional_parameter_columns(max_exp, currents_only=is_sweep_mode)
+    else:
+        base_cols = SWEEP_PARAMETER_COLUMNS if is_sweep_mode else PARAMETER_COLUMNS
+
     cols = ["file name", *base_cols]
     if not named_dfs:
         return pd.DataFrame(columns=cols)
@@ -651,7 +1020,7 @@ def combine_parameter_dataframes(
     for file_idx, (file_name, df) in enumerate(named_dfs):
         if df.empty:
             continue
-        tagged = df.copy()
+        tagged = df.reindex(columns=base_cols)
         tagged.insert(0, "file name", file_name)
         tagged["_file_order"] = file_idx
         if is_sweep_mode:
@@ -854,6 +1223,11 @@ def main() -> None:
         action="store_true",
         help="Fit all sweeps without a voltage channel, labeled as Sweep 1, Sweep 2, etc.",
     )
+    parser.add_argument(
+        "--conventional-currents",
+        action="store_true",
+        help="Use adaptive conventional multi-exponential decay model (1 - exp(-t/Tr))*sum(A_i*exp(-t/Td_i)) + yinf",
+    )
     args = parser.parse_args()
 
     abf_files = _resolve_abf_files(args.files, recursive=args.recursive)
@@ -886,6 +1260,7 @@ def main() -> None:
             v_max=args.v_max,
             invert_currents=args.invert_currents,
             currents_only=args.currents_only,
+            conventional_currents=args.conventional_currents,
             on_trace_done=_on_trace,
         )
         progress.update(completed_before + 0.96, completed_before, f"{f.name} (saving)")
