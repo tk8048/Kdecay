@@ -25,7 +25,7 @@ async function initEngine() {
     micropip.destroy();
 
     postStatus("loading", "Loading Kdecay.py…");
-    importScripts("./kdecay_source.js?v=6");
+    importScripts("./kdecay_source.js?v=7");
     if (typeof self.KDECAY_SOURCE !== "string" || !self.KDECAY_SOURCE) {
       throw new Error("Could not load bundled Kdecay.py source");
     }
@@ -35,6 +35,7 @@ async function initEngine() {
 import gc
 import io
 import json
+import math
 import shutil
 import sys
 import traceback
@@ -59,7 +60,15 @@ def reset_workspace():
         d.mkdir(parents=True, exist_ok=True)
     gc.collect()
 
-def process_single_file(safe_filename, display_name, channel, voltage_channel, t_start, v_min, v_max, invert_currents, currents_only, progress_cb):
+def _json_cell(col, val):
+    if col == "sweep":
+        return str(val)
+    if col == "voltage":
+        return int(val)
+    fval = float(val)
+    return None if (math.isnan(fval) or math.isinf(fval)) else fval
+
+def process_single_file(safe_filename, display_name, channel, voltage_channel, t_start, v_min, v_max, invert_currents, currents_only, conventional_currents, progress_cb):
     in_path = IN_DIR / safe_filename
     try:
         def _on_trace(done_count, total_count, label_val):
@@ -74,6 +83,7 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
             v_max=int(v_max),
             invert_currents=bool(invert_currents),
             currents_only=bool(currents_only),
+            conventional_currents=bool(conventional_currents),
             on_trace_done=_on_trace,
         )
 
@@ -88,10 +98,7 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
         columns = list(df.columns)
         rows = []
         for _, row in df.iterrows():
-            rows.append([
-                str(row[c]) if c == "sweep" else (int(row[c]) if c == "voltage" else float(row[c]))
-                for c in columns
-            ])
+            rows.append([_json_cell(c, row[c]) for c in columns])
 
         mean_r2 = float(np.mean([tr.r_squared for tr in res.traces])) if res.traces else 0.0
         meta = {
@@ -103,6 +110,7 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
             "tEndMs": float(res.t_end_ms),
             "sweepCount": len(res.traces),
             "currentsOnly": bool(res.currents_only),
+            "conventionalCurrents": bool(res.conventional_currents),
             "vLo": None if res.currents_only else int(res.traces[0].voltage_mv),
             "vHi": None if res.currents_only else int(res.traces[-1].voltage_mv),
             "meanR2": mean_r2,
@@ -232,6 +240,7 @@ async function runBatch(files, options) {
           options.vMax,
           Boolean(options.invertCurrents),
           Boolean(options.currentsOnly),
+          Boolean(options.conventionalCurrents),
           progressCb
         );
 

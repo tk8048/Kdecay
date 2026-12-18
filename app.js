@@ -34,9 +34,13 @@
   const fieldVoltageChannelEl = document.getElementById("field-voltage-channel");
   const fieldVMinEl = document.getElementById("field-v-min");
   const fieldVMaxEl = document.getElementById("field-v-max");
+  const optConventionalCurrentsEl = document.getElementById("opt-conventional-currents");
   const optInvertCurrentsEl = document.getElementById("opt-invert-currents");
   const optionsSummaryHintEl = document.getElementById("options-summary-hint");
   const resetOptionsBtn = document.getElementById("reset-options-btn");
+  const modelRefHintEl = document.getElementById("model-ref-hint");
+  const modelRefDefaultEl = document.getElementById("model-ref-default");
+  const modelRefConventionalEl = document.getElementById("model-ref-conventional");
 
   const runBtn = document.getElementById("run-btn");
   const cancelBtn = document.getElementById("cancel-btn");
@@ -135,11 +139,21 @@
     optionsSummaryHintEl.textContent = `${ch} / ${vch} · t₀ = ${t0} ms · ${fmtV(vMin)} to ${fmtV(vMax)} mV`;
   }
 
+  function syncModelReference() {
+    const isConventional = Boolean(optConventionalCurrentsEl.checked);
+    modelRefDefaultEl.classList.toggle("hidden", isConventional);
+    modelRefConventionalEl.classList.toggle("hidden", !isConventional);
+    modelRefHintEl.textContent = isConventional
+      ? "Adaptive conventional multi-exponential decay model"
+      : "9-parameter shared activation-gate model";
+  }
+
   function updateRunControls() {
     const hasFiles = selectedFiles.length > 0;
     runBtn.disabled = !engineReady || !hasFiles || isRunning;
     cancelBtn.classList.toggle("hidden", !isRunning);
     clearFilesBtn.disabled = isRunning;
+    optConventionalCurrentsEl.disabled = isRunning;
     optInvertCurrentsEl.disabled = isRunning;
     syncCurrentsOnlyState();
 
@@ -276,6 +290,9 @@
   }
 
   function formatParamValue(col, val) {
+    if (val === null || val === undefined || (typeof val === "number" && !Number.isFinite(val))) {
+      return "—";
+    }
     if (col === "sweep") {
       return String(val);
     }
@@ -285,7 +302,7 @@
     if (col === "R2") {
       return Number(val).toFixed(5);
     }
-    if (col.endsWith("/tot")) {
+    if (col.endsWith("/tot") || /^B\d+$/.test(col)) {
       return Number(val).toFixed(4);
     }
     const abs = Math.abs(val);
@@ -471,7 +488,7 @@
     copyBtn.textContent = "Copy table (TSV for Excel / Prism)";
     copyBtn.addEventListener("click", async () => {
       const headerLine = meta.columns.join("\t");
-      const dataLines = meta.rows.map((r) => r.join("\t"));
+      const dataLines = meta.rows.map((r) => r.map((v) => (v === null || v === undefined ? "" : v)).join("\t"));
       const tsv = [headerLine, ...dataLines].join("\n");
       try {
         await navigator.clipboard.writeText(tsv);
@@ -542,7 +559,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js?v=6");
+    worker = new Worker("./worker.js?v=7");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;
@@ -682,6 +699,7 @@
     const voltageChannel = optVoltageChannelEl.value.trim() || DEFAULTS.voltageChannel;
     const invertCurrents = Boolean(optInvertCurrentsEl.checked);
     const currentsOnly = Boolean(optCurrentsOnlyEl.checked);
+    const conventionalCurrents = Boolean(optConventionalCurrentsEl.checked);
 
     if (!Number.isFinite(tStart)) {
       showGlobalError("Invalid fitting options", "Check that t₀ is a valid number.");
@@ -732,6 +750,7 @@
             vMax: Number.isFinite(vMax) ? vMax : DEFAULTS.vMax,
             invertCurrents,
             currentsOnly,
+            conventionalCurrents,
           },
         },
         transfers
@@ -977,6 +996,8 @@
     updateOptionsHint();
   });
 
+  optConventionalCurrentsEl.addEventListener("change", syncModelReference);
+
   resetOptionsBtn.addEventListener("click", () => {
     optChannelEl.value = DEFAULTS.channel;
     optVoltageChannelEl.value = DEFAULTS.voltageChannel;
@@ -1014,6 +1035,7 @@
 
   // Boot
   syncCurrentsOnlyState();
+  syncModelReference();
   updateOptionsHint();
   spawnWorker();
 })();

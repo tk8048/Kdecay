@@ -52,6 +52,7 @@ python3 Kdecay.py cell1.abf cell2.abf --outdir custom_results
 | `--v-max` | `100` | Maximum voltage step to fit (mV) |
 | `--invert-currents` | `False` | Multiply current traces by `-1` before fitting |
 | `--currents-only` | `False` | Fit all sweeps without a voltage channel, labeled as `Sweep 1`, `Sweep 2`, etc. |
+| `--conventional-currents` | `False` | Fit adaptive multi-exponential decay model $A(1 - e^{-t/\tau_r})\sum B_i e^{-t/\tau_{d,i}} + y_\infty$ and report `B1..Bn`, `Td1..Tdn`, and `Td_weighted` |
 
 ### Outputs
 For each `.abf` file processed (e.g., `recording.abf`), three files are written inside `<data_folder>/results/`:
