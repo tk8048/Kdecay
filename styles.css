@@ -1006,14 +1006,20 @@ body {
 
 .equation-box {
   margin: 14px 0;
-  padding: 14px 16px;
+  padding: 18px 20px;
   border-radius: var(--radius-md);
   background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
   font-size: 13px;
   color: var(--ink-primary);
+  text-align: center;
   overflow-x: auto;
+}
+
+.equation-box .katex-display {
+  margin: 0;
+  font-size: 1.15em;
 }
 
 .param-list {
