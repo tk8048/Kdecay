@@ -81,8 +81,7 @@ python3 Kdecay.py path/to/abf_folder [-r] [--outdir results]
 
 **Flags:** `--channel` (`IN 0C`), `--voltage-channel` (`IN 1`), `--t-start` (`12.0`), `--v-min` (`-20`), `--v-max` (`100`), `--invert-currents`, `--currents-only`, `--conventional-currents`, `-r`/`--recursive`, `--outdir`.
 
-<details>
-<summary>Note for developers editing <code>Kdecay.py</code></summary>
+Note for developers editing <code>Kdecay.py</code></summary>
 
 The web app loads `Kdecay.py` via `kdecay_source.js`. After modifying `Kdecay.py`, regenerate `kdecay_source.js`:
 
