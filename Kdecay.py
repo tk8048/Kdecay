@@ -1,6 +1,6 @@
-"""Parametric multi-component fitting of voltage-clamp current traces from Clampfit ABF files.
+"""Parametric multi-component fitting of voltage-clamp current traces from Clampex ABF files.
 
-Loads Clampfit ``.abf`` recordings (channel ``IN 0C`` for current, ``IN 1`` for voltage),
+Loads Clampex ``.abf`` recordings (channel ``IN 0C`` for current, ``IN 1`` for voltage),
 selects the voltage steps from -20 mV to +100 mV, aligns t = 0 ms to the 12.0 ms
 stimulus onset, and fits each trace using bounded multi-start nonlinear least squares
 with an exact analytical Jacobian to the shared activation-gate model:
@@ -1186,12 +1186,12 @@ class _TerminalProgressBar:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Fit voltage-clamp current traces (-20 mV to +100 mV) from Clampfit ABF files."
+        description="Fit voltage-clamp current traces (-20 mV to +100 mV) from Clampex ABF files."
     )
     parser.add_argument(
         "files",
         nargs="+",
-        help="One or more Clampfit .abf files or folders containing .abf files",
+        help="One or more Clampex .abf files or folders containing .abf files",
     )
     parser.add_argument(
         "-r",
