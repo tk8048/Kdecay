@@ -710,7 +710,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js?v=8");
+    worker = new Worker("./worker.js?v=9");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;

@@ -740,8 +740,14 @@ def fit_conventional_trace(
     td_best = np.cumsum(best_x[1 + best_n : 1 + 2 * best_n])
     yinf = float(best_x[1 + 2 * best_n])
 
-    a_tot = float(np.sum(a_best))
-    td_weighted = float(np.sum(a_best * td_best) / a_tot) if a_tot > 0.0 else float("nan")
+    # Report components ordered by descending amplitude (A1 >= A2 >= ... >= An);
+    # td_best is already ascending, so mergesort preserves faster-before-slower on ties.
+    order = np.argsort(-a_best, kind="mergesort")
+    a_sorted = a_best[order]
+    td_sorted = td_best[order]
+
+    a_tot = float(np.sum(a_sorted))
+    td_weighted = float(np.sum(a_sorted * td_sorted) / a_tot) if a_tot > 0.0 else float("nan")
 
     y_fit, _ = eval_conventional_model_and_jacobian(best_x, t, best_n)
     ss_res = float(np.sum((y - y_fit) ** 2))
@@ -751,8 +757,8 @@ def fit_conventional_trace(
         voltage_mv=voltage_mv,
         sweep_index=sweep_index,
         Tr=tr,
-        A=[float(v) for v in a_best],
-        Td=[float(v) for v in td_best],
+        A=[float(v) for v in a_sorted],
+        Td=[float(v) for v in td_sorted],
         Td_weighted=td_weighted,
         yinf=yinf,
         r_squared=r2,

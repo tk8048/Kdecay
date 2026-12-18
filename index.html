@@ -271,7 +271,7 @@
           <p>Outputs are exported inside <code>results/</code>:</p>
           <ul class="param-list">
             <li><code>all_parameters.csv</code> — combined parameters across every recording in the run with a leading <code>file name</code> column, grouped sequentially by voltage or sweep</li>
-            <li><code>&lt;name&gt;_parameters.csv</code> — <code>Tr</code>, all fitted <code>A1..An</code> decay amplitudes and <code>Td1..Tdn</code> decay time constants, amplitude-weighted average <code>Td_weighted</code>, <code>yinf</code>, amplitude fractions (<code>A1/tot..An/tot</code>), and <code>R2</code></li>
+            <li><code>&lt;name&gt;_parameters.csv</code> — <code>Tr</code>, fitted <code>A1..An</code> decay amplitudes (ordered largest to smallest) and paired <code>Td1..Tdn</code> decay time constants, amplitude-weighted average <code>Td_weighted</code>, <code>yinf</code>, amplitude fractions (<code>A1/tot..An/tot</code>), and <code>R2</code></li>
             <li><code>&lt;name&gt;_traces_and_fits.csv</code> — time-aligned actual data and fitted curve triplets</li>
             <li><code>&lt;name&gt;_fits.png</code> — summary figure (overlay traces + parameter plots including <code>Td_weighted</code> and <code>A1/tot..An/tot</code>)</li>
           </ul>
@@ -289,6 +289,6 @@
     src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js"
     crossorigin="anonymous"
   ></script>
-  <script src="./app.js?v=10"></script>
+  <script src="./app.js?v=11"></script>
 </body>
 </html>
