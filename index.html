@@ -6,7 +6,7 @@
   <title>Kdecay</title>
   <meta
     name="description"
-    content="Batch-fit Clampfit .abf recordings to a 9-parameter activation/inactivation model."
+    content="Batch-fit Clampex .abf recordings to a 9-parameter activation/inactivation model."
   />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -64,7 +64,7 @@
   <main class="main-container">
     <section class="card" aria-labelledby="upload-card-title">
       <div class="card-header">
-        <h2 id="upload-card-title" class="card-title">1. Select Clampfit Recordings</h2>
+        <h2 id="upload-card-title" class="card-title">1. Select Clampex Recordings</h2>
       </div>
       <div class="card-body">
         <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop .abf files or folders here or click to upload">
@@ -76,7 +76,7 @@
             </svg>
           </div>
           <p class="dropzone-title">Drop <code>.abf</code> files or folders here</p>
-          <p class="dropzone-sub">Upload one recording or batch-analyze an entire folder of Clampfit files</p>
+          <p class="dropzone-sub">Upload one recording or batch-analyze an entire folder of Clampex files</p>
           <div class="dropzone-actions">
             <div id="upload-menu-wrap" class="upload-menu-wrap">
               <button
@@ -172,7 +172,7 @@
           <div class="run-bar-actions">
             <label class="invert-toggle" for="opt-conventional-currents">
               <input id="opt-conventional-currents" type="checkbox" />
-              <span>I am modeling conventional currents</span>
+              <span>I am fitting conventional currents</span>
             </label>
             <label class="invert-toggle" for="opt-invert-currents">
               <input id="opt-invert-currents" type="checkbox" />
