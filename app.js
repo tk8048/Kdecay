@@ -1205,4 +1205,5 @@
   syncModelReference();
   updateOptionsHint();
   spawnWorker();
+  loadArchiveLibrary().catch(() => {});
 })();
