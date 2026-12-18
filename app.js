@@ -302,7 +302,7 @@
     if (col === "R2") {
       return Number(val).toFixed(5);
     }
-    if (col.endsWith("/tot") || /^B\d+$/.test(col)) {
+    if (col.endsWith("/tot")) {
       return Number(val).toFixed(4);
     }
     const abs = Math.abs(val);

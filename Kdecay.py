@@ -94,9 +94,8 @@ class TraceFitResult:
 class ConventionalTraceFitResult:
     voltage_mv: int
     sweep_index: int
-    A: float
     Tr: float
-    B: list[float]
+    A: list[float]
     Td: list[float]
     Td_weighted: float
     yinf: float
@@ -109,11 +108,10 @@ class ConventionalTraceFitResult:
         first_col = ("sweep", f"Sweep {self.sweep_index + 1}") if currents_only else ("voltage", self.voltage_mv)
         row: dict[str, float | int | str] = {
             first_col[0]: first_col[1],
-            "A": self.A,
             "Tr": self.Tr,
         }
         for i in range(max_exp):
-            row[f"B{i + 1}"] = self.B[i] if i < len(self.B) else np.nan
+            row[f"A{i + 1}"] = self.A[i] if i < len(self.A) else np.nan
         for i in range(max_exp):
             row[f"Td{i + 1}"] = self.Td[i] if i < len(self.Td) else np.nan
         row["Td_weighted"] = self.Td_weighted
@@ -146,9 +144,9 @@ SWEEP_PARAMETER_COLUMNS = ["sweep", *PARAMETER_COLUMNS[1:]]
 def conventional_parameter_columns(max_exp: int, currents_only: bool = False) -> list[str]:
     """Column ordering for conventional multi-exponential decay parameter tables."""
     first = "sweep" if currents_only else "voltage"
-    b_cols = [f"B{i}" for i in range(1, max_exp + 1)]
+    a_cols = [f"A{i}" for i in range(1, max_exp + 1)]
     td_cols = [f"Td{i}" for i in range(1, max_exp + 1)]
-    return [first, "A", "Tr", *b_cols, *td_cols, "Td_weighted", "yinf", "R2"]
+    return [first, "Tr", *a_cols, *td_cols, "Td_weighted", "yinf", "R2"]
 
 
 @dataclass
@@ -495,27 +493,27 @@ def eval_conventional_model_and_jacobian(
     """Evaluate the conventional multi-exponential model and its exact analytical Jacobian.
 
     Model:
-        y(t) = A * (1 - exp(-t/Tr)) * sum_{i=1..n} (B_i * exp(-t/Td_i)) + yinf
+        y(t) = (1 - exp(-t/Tr)) * sum_{i=1..n} (A_i * exp(-t/Td_i)) + yinf
 
-    Internally optimizes ``params = [Tr, C_1..C_n, td_1, dT_2..dT_n, yinf]`` where
-    ``C_i = A * B_i >= 0``, ``A = sum(C_i)``, ``B_i = C_i / A``, and
-    ``Td_k = td_1 + sum_{m=2..k} dT_m`` so that ``Td_1 < Td_2 < ... < Td_n``.
+    Internally optimizes ``params = [Tr, A_1..A_n, td_1, dT_2..dT_n, yinf]`` where
+    ``A_i >= 0`` and ``Td_k = td_1 + sum_{m=2..k} dT_m`` so that
+    ``Td_1 < Td_2 < ... < Td_n``.
     """
     tr = float(params[0])
-    c = params[1 : 1 + n_exp]
+    a = params[1 : 1 + n_exp]
     td = np.cumsum(params[1 + n_exp : 1 + 2 * n_exp])
     yinf = float(params[1 + 2 * n_exp])
 
     er = np.exp(-t / tr)
     act = 1.0 - er
     E = np.exp(-t[:, None] / td[None, :])
-    S = E @ c
+    S = E @ a
     y = act * S + yinf
 
     J = np.empty((len(t), 2 * n_exp + 2), dtype=float)
     J[:, 0] = -(t / (tr * tr)) * er * S
     J[:, 1 : 1 + n_exp] = act[:, None] * E
-    G = (act * t)[:, None] * (c / (td * td))[None, :] * E
+    G = (act * t)[:, None] * (a / (td * td))[None, :] * E
     J[:, 1 + n_exp : 1 + 2 * n_exp] = np.cumsum(G[:, ::-1], axis=1)[:, ::-1]
     J[:, 1 + 2 * n_exp] = 1.0
     return y, J
@@ -523,18 +521,17 @@ def eval_conventional_model_and_jacobian(
 
 def eval_conventional_model(
     t: np.ndarray,
-    A: float,
     Tr: float,
-    B: list[float] | np.ndarray,
+    A: list[float] | np.ndarray,
     Td: list[float] | np.ndarray,
     yinf: float,
 ) -> np.ndarray:
-    """Evaluate y(t) = A * (1 - exp(-t/Tr)) * sum(B_i * exp(-t/Td_i)) + yinf."""
-    b_arr = np.asarray(B, dtype=float)
+    """Evaluate y(t) = (1 - exp(-t/Tr)) * sum(A_i * exp(-t/Td_i)) + yinf."""
+    a_arr = np.asarray(A, dtype=float)
     td_arr = np.asarray(Td, dtype=float)
     act = 1.0 - np.exp(-t / Tr)
     E = np.exp(-t[:, None] / td_arr[None, :])
-    return A * act * (E @ b_arr) + yinf
+    return act * (E @ a_arr) + yinf
 
 
 def _solve_conventional_varpro(
@@ -728,17 +725,12 @@ def fit_conventional_trace(
             break
 
     tr = float(best_x[0])
-    c_best = best_x[1 : 1 + best_n]
+    a_best = best_x[1 : 1 + best_n]
     td_best = np.cumsum(best_x[1 + best_n : 1 + 2 * best_n])
     yinf = float(best_x[1 + 2 * best_n])
 
-    A_tot = float(np.sum(c_best))
-    if A_tot > 0.0:
-        b_weights = [float(ci / A_tot) for ci in c_best]
-        td_weighted = float(np.sum((c_best / A_tot) * td_best))
-    else:
-        b_weights = [0.0 for _ in range(best_n)]
-        td_weighted = float("nan")
+    a_tot = float(np.sum(a_best))
+    td_weighted = float(np.sum(a_best * td_best) / a_tot) if a_tot > 0.0 else float("nan")
 
     y_fit, _ = eval_conventional_model_and_jacobian(best_x, t, best_n)
     ss_res = float(np.sum((y - y_fit) ** 2))
@@ -747,9 +739,8 @@ def fit_conventional_trace(
     result = ConventionalTraceFitResult(
         voltage_mv=voltage_mv,
         sweep_index=sweep_index,
-        A=A_tot,
         Tr=tr,
-        B=b_weights,
+        A=[float(v) for v in a_best],
         Td=[float(v) for v in td_best],
         Td_weighted=td_weighted,
         yinf=yinf,
@@ -869,11 +860,10 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
     if result.conventional_currents:
         m = result.max_exponentials
         param_specs: list[tuple[str, str, str, str, bool]] = [
-            ("A", "A", f"A ({result.units})", "#1d4ed8", False),
             ("Tr", "Tr", "Tr (ms)", "#1d4ed8", False),
         ]
         for i in range(1, m + 1):
-            param_specs.append((f"B{i}", f"B{i}", f"B{i} (weight)", "#0f766e", True))
+            param_specs.append((f"A{i}", f"A{i}", f"A{i} ({result.units})", "#1d4ed8", False))
         for i in range(1, m + 1):
             param_specs.append((f"Td{i}", f"Td{i}", f"Td{i} (ms)", "#1d4ed8", False))
         param_specs.extend([
@@ -1236,7 +1226,7 @@ def main() -> None:
     parser.add_argument(
         "--conventional-currents",
         action="store_true",
-        help="Use adaptive conventional multi-exponential decay model A*(1 - exp(-t/Tr))*sum(B_i*exp(-t/Td_i)) + yinf",
+        help="Use adaptive conventional multi-exponential decay model (1 - exp(-t/Tr))*sum(A_i*exp(-t/Td_i)) + yinf",
     )
     args = parser.parse_args()
 
