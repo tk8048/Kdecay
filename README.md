@@ -39,9 +39,9 @@ Batch-fit Clampex `.abf` current traces and export fitted parameters, trace/fit 
 Every run exports the following files (bundled inside `results/` in the `.zip` archive):
 
 - **`all_parameters.csv`** — Combined parameters for the entire run with a leading `file name` column, grouped sequentially by ascending voltage (or `Sweep 1`, `Sweep 2`, …) with no blank separator rows.
-- **`<name>_parameters.csv`** — Per-recording fitted parameters and per-trace $R^2$.
+- **`<name>_parameters.csv`** — Per-recording fitted parameters, per-trace $R^2$, and raw trace `Peak` (5-point mean centered on the peak sample), `Sustained` (mean of the final 20 ms of the fitting window), and `Peak/Sustained`.
 - **`<name>_traces_and_fits.csv`** — Time-aligned `Time (ms)`, `Actual Data`, and `Fitted Curve` triplets for each fitted sweep.
-- **`<name>_fits.png`** — Multi-panel summary figure showing actual (grey) and fitted (red) trace overlays alongside each fitted parameter vs. voltage (or sweep).
+- **`<name>_fits.png`** — Multi-panel summary figure showing actual (grey) and fitted (red) trace overlays alongside each fitted parameter and `Peak/Sustained` vs. voltage (or sweep).
 
 ---
 
