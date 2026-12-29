@@ -134,7 +134,7 @@
         <details class="options-details">
           <summary class="options-summary">
             <span>Fitting Parameters</span>
-            <span id="options-summary-hint" class="options-summary-hint">IN 0C / IN 1 · t₀ = 12 ms · −20 to +100 mV</span>
+            <span id="options-summary-hint" class="options-summary-hint">IN 0C / IN 1 · t₀ = 12 ms · −20 to +100 mV · sustained 20 ms</span>
           </summary>
           <div class="options-grid">
             <div class="field">
@@ -152,6 +152,10 @@
             <div class="field">
               <label for="opt-t-start">Stimulus Onset t₀ (ms)</label>
               <input id="opt-t-start" type="number" step="0.5" value="12.0" />
+            </div>
+            <div class="field">
+              <label for="opt-sustained-window">Sustained Window (ms)</label>
+              <input id="opt-sustained-window" type="number" step="1" min="0.1" value="20" />
             </div>
             <div class="field" id="field-v-min">
               <label for="opt-v-min">Min Voltage (mV)</label>
@@ -251,7 +255,7 @@
           <p>Outputs are exported inside <code>results/</code>:</p>
           <ul class="param-list">
             <li><code>all_parameters.csv</code> — combined parameters across every recording in the run with a leading <code>file name</code> column, grouped sequentially by voltage (all <code>-20 mV</code> rows, then all <code>-10 mV</code> rows, etc.)</li>
-            <li><code>&lt;name&gt;_parameters.csv</code> — 9 fitted parameters, amplitude fractions (<code>k/tot</code>, <code>A/tot</code>, <code>B/tot</code>, <code>yinf/tot</code>), <code>R2</code>, and raw trace <code>Peak</code> (5-point mean around peak), <code>Sustained</code> (mean of final 20 ms), and <code>Peak/Sustained</code> per voltage</li>
+            <li><code>&lt;name&gt;_parameters.csv</code> — 9 fitted parameters, amplitude fractions (<code>k/tot</code>, <code>A/tot</code>, <code>B/tot</code>, <code>yinf/tot</code>), <code>R2</code>, and raw trace <code>Peak</code> (5-point mean around peak), <code>Sustained</code> (mean over the sustained window at the end of the pulse, default 20 ms), and <code>Peak/Sustained</code> per voltage</li>
             <li><code>&lt;name&gt;_traces_and_fits.csv</code> — time-aligned actual data and fitted curve triplets from lowest to highest voltage</li>
             <li><code>&lt;name&gt;_fits.png</code> — summary figure (overlay traces + parameter-vs-voltage and <code>Peak/Sustained</code> plots)</li>
           </ul>
@@ -289,6 +293,6 @@
     src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js"
     crossorigin="anonymous"
   ></script>
-  <script src="./app.js?v=13"></script>
+  <script src="./app.js?v=14"></script>
 </body>
 </html>

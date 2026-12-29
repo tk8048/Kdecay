@@ -94,7 +94,9 @@ class TraceFitResult:
     def tot(self) -> float:
         return self.K + self.A + self.B + self.yinf
 
-    def parameter_row(self, currents_only: bool = False) -> dict[str, float | int | str]:
+    def parameter_row(
+        self, currents_only: bool = False, sustained_window_ms: float = 20.0
+    ) -> dict[str, float | int | str]:
         tot = self.tot
         if tot > 0.0:
             k_frac = self.K / tot
@@ -103,7 +105,9 @@ class TraceFitResult:
             y_frac = self.yinf / tot
         else:
             k_frac = a_frac = b_frac = y_frac = 0.0
-        peak, sustained, peak_sustained = compute_peak_sustained(self.t_ms, self.y_actual)
+        peak, sustained, peak_sustained = compute_peak_sustained(
+            self.t_ms, self.y_actual, sustained_window_ms=sustained_window_ms
+        )
         first_col = ("sweep", f"Sweep {self.sweep_index + 1}") if currents_only else ("voltage", self.voltage_mv)
         return {
             first_col[0]: first_col[1],
@@ -145,10 +149,17 @@ class ConventionalTraceFitResult:
     def tot(self) -> float:
         return float(sum(self.A))
 
-    def parameter_row(self, max_exp: int, currents_only: bool = False) -> dict[str, float | int | str]:
+    def parameter_row(
+        self,
+        max_exp: int,
+        currents_only: bool = False,
+        sustained_window_ms: float = 20.0,
+    ) -> dict[str, float | int | str]:
         first_col = ("sweep", f"Sweep {self.sweep_index + 1}") if currents_only else ("voltage", self.voltage_mv)
         tot = self.tot
-        peak, sustained, peak_sustained = compute_peak_sustained(self.t_ms, self.y_actual)
+        peak, sustained, peak_sustained = compute_peak_sustained(
+            self.t_ms, self.y_actual, sustained_window_ms=sustained_window_ms
+        )
         row: dict[str, float | int | str] = {
             first_col[0]: first_col[1],
             "Tr": self.Tr,
@@ -227,6 +238,7 @@ class RecordingFitResult:
     traces: list[TraceFitResult] | list[ConventionalTraceFitResult]
     currents_only: bool = False
     conventional_currents: bool = False
+    sustained_window_ms: float = 20.0
 
     @property
     def max_exponentials(self) -> int:
@@ -240,7 +252,11 @@ class RecordingFitResult:
             cols = conventional_parameter_columns(m, currents_only=self.currents_only)
             return pd.DataFrame(
                 [
-                    tr.parameter_row(max_exp=m, currents_only=self.currents_only)
+                    tr.parameter_row(
+                        max_exp=m,
+                        currents_only=self.currents_only,
+                        sustained_window_ms=self.sustained_window_ms,
+                    )
                     for tr in self.traces
                     if isinstance(tr, ConventionalTraceFitResult)
                 ],
@@ -248,7 +264,13 @@ class RecordingFitResult:
             )
         cols = SWEEP_PARAMETER_COLUMNS if self.currents_only else PARAMETER_COLUMNS
         return pd.DataFrame(
-            [tr.parameter_row(currents_only=self.currents_only) for tr in self.traces],
+            [
+                tr.parameter_row(
+                    currents_only=self.currents_only,
+                    sustained_window_ms=self.sustained_window_ms,
+                )
+                for tr in self.traces
+            ],
             columns=cols,
         )
 
@@ -831,6 +853,7 @@ def analyze_recording(
     voltage_channel: str = "IN 1",
     t_start_ms: float = 12.0,
     end_margin_ms: float = 1.0,
+    sustained_window_ms: float = 20.0,
     v_min: int = -20,
     v_max: int = 100,
     invert_currents: bool = False,
@@ -839,6 +862,9 @@ def analyze_recording(
     on_trace_done: Callable[[int, int, int], None] | None = None,
 ) -> RecordingFitResult:
     """Load an ABF recording, select sweeps, and fit from t_start_ms."""
+    if not math.isfinite(sustained_window_ms) or sustained_window_ms <= 0.0:
+        raise ValueError(f"sustained_window_ms must be a positive finite number, got {sustained_window_ms!r}.")
+
     path = Path(abf_path)
     t_raw, Y, voltages, matched_channel, units = load_abf_recording(
         path,
@@ -917,6 +943,7 @@ def analyze_recording(
         traces=ordered_traces,
         currents_only=currents_only,
         conventional_currents=conventional_currents,
+        sustained_window_ms=sustained_window_ms,
     )
 
 
@@ -1281,6 +1308,12 @@ def main() -> None:
         help="Stimulus onset time in raw recording (ms), mapped to t = 0 ms (default: 12.0)",
     )
     parser.add_argument(
+        "--sustained-window",
+        type=float,
+        default=20.0,
+        help="Duration (ms) at the end of the fitting window averaged for Sustained current (default: 20.0)",
+    )
+    parser.add_argument(
         "--v-min",
         type=int,
         default=-20,
@@ -1335,6 +1368,7 @@ def main() -> None:
             channel_name=args.channel,
             voltage_channel=args.voltage_channel,
             t_start_ms=args.t_start,
+            sustained_window_ms=args.sustained_window,
             v_min=args.v_min,
             v_max=args.v_max,
             invert_currents=args.invert_currents,

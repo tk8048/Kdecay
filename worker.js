@@ -25,7 +25,7 @@ async function initEngine() {
     micropip.destroy();
 
     postStatus("loading", "Loading Kdecay.py…");
-    importScripts("./kdecay_source.js?v=11");
+    importScripts("./kdecay_source.js?v=12");
     if (typeof self.KDECAY_SOURCE !== "string" || !self.KDECAY_SOURCE) {
       throw new Error("Could not load bundled Kdecay.py source");
     }
@@ -68,7 +68,7 @@ def _json_cell(col, val):
     fval = float(val)
     return None if (math.isnan(fval) or math.isinf(fval)) else fval
 
-def process_single_file(safe_filename, display_name, channel, voltage_channel, t_start, v_min, v_max, invert_currents, currents_only, conventional_currents, progress_cb):
+def process_single_file(safe_filename, display_name, channel, voltage_channel, t_start, sustained_window, v_min, v_max, invert_currents, currents_only, conventional_currents, progress_cb):
     in_path = IN_DIR / safe_filename
     try:
         def _on_trace(done_count, total_count, label_val):
@@ -79,6 +79,7 @@ def process_single_file(safe_filename, display_name, channel, voltage_channel, t
             channel_name=str(channel),
             voltage_channel=str(voltage_channel),
             t_start_ms=float(t_start),
+            sustained_window_ms=float(sustained_window),
             v_min=int(v_min),
             v_max=int(v_max),
             invert_currents=bool(invert_currents),
@@ -236,6 +237,7 @@ async function runBatch(files, options) {
           options.channel,
           options.voltageChannel,
           options.tStart,
+          Number.isFinite(options.sustainedWindow) ? options.sustainedWindow : 20.0,
           options.vMin,
           options.vMax,
           Boolean(options.invertCurrents),

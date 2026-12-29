@@ -5,6 +5,7 @@
     channel: "IN 0C",
     voltageChannel: "IN 1",
     tStart: 12.0,
+    sustainedWindow: 20,
     vMin: -20,
     vMax: 100,
   };
@@ -33,6 +34,7 @@
   const optVoltageChannelEl = document.getElementById("opt-voltage-channel");
   const optCurrentsOnlyEl = document.getElementById("opt-currents-only");
   const optTStartEl = document.getElementById("opt-t-start");
+  const optSustainedWindowEl = document.getElementById("opt-sustained-window");
   const optVMinEl = document.getElementById("opt-v-min");
   const optVMaxEl = document.getElementById("opt-v-max");
   const fieldVoltageChannelEl = document.getElementById("field-voltage-channel");
@@ -134,15 +136,16 @@
   function updateOptionsHint() {
     const ch = optChannelEl.value.trim() || DEFAULTS.channel;
     const t0 = optTStartEl.value || DEFAULTS.tStart;
+    const sust = optSustainedWindowEl.value || DEFAULTS.sustainedWindow;
     if (optCurrentsOnlyEl.checked) {
-      optionsSummaryHintEl.textContent = `${ch} · Currents Only · t₀ = ${t0} ms`;
+      optionsSummaryHintEl.textContent = `${ch} · Currents Only · t₀ = ${t0} ms · sustained ${sust} ms`;
       return;
     }
     const vch = optVoltageChannelEl.value.trim() || DEFAULTS.voltageChannel;
     const vMin = Number(optVMinEl.value);
     const vMax = Number(optVMaxEl.value);
     const fmtV = (v) => (v > 0 ? `+${v}` : v < 0 ? `−${Math.abs(v)}` : "0");
-    optionsSummaryHintEl.textContent = `${ch} / ${vch} · t₀ = ${t0} ms · ${fmtV(vMin)} to ${fmtV(vMax)} mV`;
+    optionsSummaryHintEl.textContent = `${ch} / ${vch} · t₀ = ${t0} ms · ${fmtV(vMin)} to ${fmtV(vMax)} mV · sustained ${sust} ms`;
   }
 
   function syncModelReference() {
@@ -710,7 +713,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js?v=11");
+    worker = new Worker("./worker.js?v=12");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;
@@ -844,6 +847,7 @@
     if (!engineReady || isRunning || extractingArchivesCount > 0 || selectedFiles.length === 0) return;
 
     const tStart = Number(optTStartEl.value);
+    const sustainedWindow = Number(optSustainedWindowEl.value);
     const vMin = parseInt(optVMinEl.value, 10);
     const vMax = parseInt(optVMaxEl.value, 10);
     const channel = optChannelEl.value.trim() || DEFAULTS.channel;
@@ -854,6 +858,10 @@
 
     if (!Number.isFinite(tStart)) {
       showGlobalError("Invalid fitting options", "Check that t₀ is a valid number.");
+      return;
+    }
+    if (!Number.isFinite(sustainedWindow) || sustainedWindow <= 0) {
+      showGlobalError("Invalid fitting options", "Check that Sustained Window is a positive number.");
       return;
     }
     if (!currentsOnly && (!Number.isFinite(vMin) || !Number.isFinite(vMax) || vMin > vMax)) {
@@ -897,6 +905,7 @@
             channel,
             voltageChannel,
             tStart,
+            sustainedWindow,
             vMin: Number.isFinite(vMin) ? vMin : DEFAULTS.vMin,
             vMax: Number.isFinite(vMax) ? vMax : DEFAULTS.vMax,
             invertCurrents,
@@ -1140,7 +1149,7 @@
     renderFileQueue();
   });
 
-  [optChannelEl, optVoltageChannelEl, optTStartEl, optVMinEl, optVMaxEl].forEach((input) => {
+  [optChannelEl, optVoltageChannelEl, optTStartEl, optSustainedWindowEl, optVMinEl, optVMaxEl].forEach((input) => {
     input.addEventListener("input", updateOptionsHint);
   });
 
@@ -1156,6 +1165,7 @@
     optVoltageChannelEl.value = DEFAULTS.voltageChannel;
     optCurrentsOnlyEl.checked = false;
     optTStartEl.value = DEFAULTS.tStart.toFixed(1);
+    optSustainedWindowEl.value = DEFAULTS.sustainedWindow;
     optVMinEl.value = DEFAULTS.vMin;
     optVMaxEl.value = DEFAULTS.vMax;
     syncCurrentsOnlyState();
