@@ -605,14 +605,14 @@
     toolbar.appendChild(dlGroup);
     recordingDetailEl.appendChild(toolbar);
 
-    // 5x3 Plot preview
+    // Plot preview
     const plotContainer = document.createElement("div");
     plotContainer.className = "plot-container";
 
     const img = document.createElement("img");
     img.className = "plot-img";
     img.src = item.plotUrl;
-    img.alt = `5x3 traces and parameter fits for ${meta.displayName}`;
+    img.alt = `Traces and parameter fits for ${meta.displayName}`;
     img.addEventListener("click", () => openLightbox(item.plotUrl, img.alt));
 
     const caption = document.createElement("div");
@@ -710,7 +710,7 @@
     setEngineStatus("loading", "Initializing Python runtime…");
     updateRunControls();
 
-    worker = new Worker("./worker.js?v=10");
+    worker = new Worker("./worker.js?v=11");
     worker.onmessage = handleWorkerMessage;
     worker.onerror = (err) => {
       isRunning = false;

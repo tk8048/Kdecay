@@ -39,6 +39,39 @@ import pyabf
 from scipy.optimize import least_squares, nnls
 
 
+def compute_peak_sustained(
+    t_ms: np.ndarray,
+    y_actual: np.ndarray,
+    sustained_window_ms: float = 20.0,
+) -> tuple[float, float, float]:
+    """Compute Peak, Sustained, and Peak/Sustained from raw (post-inversion) trace data.
+
+    - Peak: mean of the 5 samples centered on the peak sample (2 before, peak, 2 after),
+      clamped to trace bounds near the edges.
+    - Sustained: mean of all samples in the final ``sustained_window_ms`` (default 20 ms)
+      of the fitting window (ending ``end_margin_ms`` before step-off).
+    - Peak/Sustained: ``Peak / Sustained``, or ``NaN`` when ``Sustained`` is zero/non-finite.
+    """
+    n = len(y_actual)
+    if n == 0 or len(t_ms) == 0:
+        return float("nan"), float("nan"), float("nan")
+
+    i_peak = int(np.argmax(y_actual))
+    lo = max(0, i_peak - 2)
+    hi = min(n, i_peak + 3)
+    peak = float(np.mean(y_actual[lo:hi]))
+
+    t_cutoff = float(t_ms[-1]) - sustained_window_ms
+    sustained_mask = t_ms >= (t_cutoff - 1e-9)
+    sustained = float(np.mean(y_actual[sustained_mask])) if np.any(sustained_mask) else float("nan")
+
+    if np.isfinite(sustained) and sustained != 0.0:
+        ratio = peak / sustained
+    else:
+        ratio = float("nan")
+    return peak, sustained, ratio
+
+
 @dataclass
 class TraceFitResult:
     voltage_mv: int
@@ -70,6 +103,7 @@ class TraceFitResult:
             y_frac = self.yinf / tot
         else:
             k_frac = a_frac = b_frac = y_frac = 0.0
+        peak, sustained, peak_sustained = compute_peak_sustained(self.t_ms, self.y_actual)
         first_col = ("sweep", f"Sweep {self.sweep_index + 1}") if currents_only else ("voltage", self.voltage_mv)
         return {
             first_col[0]: first_col[1],
@@ -87,6 +121,9 @@ class TraceFitResult:
             "B/tot": b_frac,
             "yinf/tot": y_frac,
             "R2": self.r_squared,
+            "Peak": peak,
+            "Sustained": sustained,
+            "Peak/Sustained": peak_sustained,
         }
 
 
@@ -111,6 +148,7 @@ class ConventionalTraceFitResult:
     def parameter_row(self, max_exp: int, currents_only: bool = False) -> dict[str, float | int | str]:
         first_col = ("sweep", f"Sweep {self.sweep_index + 1}") if currents_only else ("voltage", self.voltage_mv)
         tot = self.tot
+        peak, sustained, peak_sustained = compute_peak_sustained(self.t_ms, self.y_actual)
         row: dict[str, float | int | str] = {
             first_col[0]: first_col[1],
             "Tr": self.Tr,
@@ -127,6 +165,9 @@ class ConventionalTraceFitResult:
             else:
                 row[f"A{i + 1}/tot"] = np.nan
         row["R2"] = self.r_squared
+        row["Peak"] = peak
+        row["Sustained"] = sustained
+        row["Peak/Sustained"] = peak_sustained
         return row
 
 
@@ -146,6 +187,9 @@ PARAMETER_COLUMNS = [
     "B/tot",
     "yinf/tot",
     "R2",
+    "Peak",
+    "Sustained",
+    "Peak/Sustained",
 ]
 
 SWEEP_PARAMETER_COLUMNS = ["sweep", *PARAMETER_COLUMNS[1:]]
@@ -157,7 +201,19 @@ def conventional_parameter_columns(max_exp: int, currents_only: bool = False) ->
     a_cols = [f"A{i}" for i in range(1, max_exp + 1)]
     td_cols = [f"Td{i}" for i in range(1, max_exp + 1)]
     a_frac_cols = [f"A{i}/tot" for i in range(1, max_exp + 1)]
-    return [first, "Tr", *a_cols, *td_cols, "Td_weighted", "yinf", *a_frac_cols, "R2"]
+    return [
+        first,
+        "Tr",
+        *a_cols,
+        *td_cols,
+        "Td_weighted",
+        "yinf",
+        *a_frac_cols,
+        "R2",
+        "Peak",
+        "Sustained",
+        "Peak/Sustained",
+    ]
 
 
 @dataclass
@@ -889,10 +945,10 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
         ])
         for i in range(1, m + 1):
             param_specs.append((f"A{i}/tot", f"A{i}/tot", f"A{i} / tot", "#0f766e", True))
-        param_specs.append(("R2", "R2", "R²", "#7c3aed", False))
-        ncols = 3
-        nrows = math.ceil((1 + len(param_specs)) / ncols)
-        fig, axes = plt.subplots(nrows, ncols, figsize=(16.0, 3.8 * nrows))
+        param_specs.extend([
+            ("R2", "R2", "R²", "#7c3aed", False),
+            ("Peak/Sustained", "Peak/Sustained", "Peak / Sustained", "#b45309", False),
+        ])
     else:
         param_specs = [
             ("K", "K", f"K ({result.units})", "#1d4ed8", False),
@@ -909,8 +965,12 @@ def plot_recording_fits(result: RecordingFitResult, save_path: str | Path) -> Pa
             ("B/tot", "B/tot", "B / tot", "#0f766e", True),
             ("yinf/tot", "yinf/tot", "yinf / tot", "#0f766e", True),
             ("R2", "R2", "R²", "#7c3aed", False),
+            ("Peak/Sustained", "Peak/Sustained", "Peak / Sustained", "#b45309", False),
         ]
-        fig, axes = plt.subplots(5, 3, figsize=(16.0, 19.0))
+
+    ncols = 3
+    nrows = math.ceil((1 + len(param_specs)) / ncols)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(16.0, 3.8 * nrows))
 
     flat_axes = np.atleast_1d(axes).ravel()
 
