@@ -23,6 +23,7 @@ Batch-fit Clampex `.abf` current traces and export fitted parameters, trace/fit 
 | **Voltage Channel** | `IN 1` | ADC voltage channel used to identify step voltages; automatically negates inverted inside-out patch potentials so sweeps run low → high |
 | **Currents Only** | Off | Disables voltage fields, fits every sweep labeled `Sweep 1`, `Sweep 2`, …, and falls back to channel `0` on single-channel files |
 | **Stimulus Onset t₀** | `12.0 ms` | Raw onset time mapped to `t = 0 ms`; fitting ends `1.0 ms` before the auto-detected step-off capacitive transient |
+| **Sustained Window** | `20 ms` | Duration at the end of the fitting window averaged for `Sustained` current (increasing it extends further backwards into the recording) |
 | **Min / Max Voltage** | `-20` to `+100 mV` | Voltage step range to fit (disabled when **Currents Only** is checked) |
 
 ### Run Bar Toggles
@@ -39,7 +40,7 @@ Batch-fit Clampex `.abf` current traces and export fitted parameters, trace/fit 
 Every run exports the following files (bundled inside `results/` in the `.zip` archive):
 
 - **`all_parameters.csv`** — Combined parameters for the entire run with a leading `file name` column, grouped sequentially by ascending voltage (or `Sweep 1`, `Sweep 2`, …) with no blank separator rows.
-- **`<name>_parameters.csv`** — Per-recording fitted parameters, per-trace $R^2$, and raw trace `Peak` (5-point mean centered on the peak sample), `Sustained` (mean of the final 20 ms of the fitting window), and `Peak/Sustained`.
+- **`<name>_parameters.csv`** — Per-recording fitted parameters, per-trace $R^2$, and raw trace `Peak` (5-point mean centered on the peak sample), `Sustained` (mean over the configured sustained window at the end of the fitting window, default `20 ms`), and `Peak/Sustained`.
 - **`<name>_traces_and_fits.csv`** — Time-aligned `Time (ms)`, `Actual Data`, and `Fitted Curve` triplets for each fitted sweep.
 - **`<name>_fits.png`** — Multi-panel summary figure showing actual (grey) and fitted (red) trace overlays alongside each fitted parameter and `Peak/Sustained` vs. voltage (or sweep).
 
@@ -79,7 +80,7 @@ Run directly on files or folders (outputs default to `<folder>/results/`):
 python3 Kdecay.py path/to/abf_folder [-r] [--outdir results]
 ```
 
-**Flags:** `--channel` (`IN 0C`), `--voltage-channel` (`IN 1`), `--t-start` (`12.0`), `--v-min` (`-20`), `--v-max` (`100`), `--invert-currents`, `--currents-only`, `--conventional-currents`, `-r`/`--recursive`, `--outdir`.
+**Flags:** `--channel` (`IN 0C`), `--voltage-channel` (`IN 1`), `--t-start` (`12.0`), `--sustained-window` (`20.0`), `--v-min` (`-20`), `--v-max` (`100`), `--invert-currents`, `--currents-only`, `--conventional-currents`, `-r`/`--recursive`, `--outdir`.
 
 ### Note for developers editing `Kdecay.py`
 
